@@ -1,0 +1,4 @@
+tools/
+config/GENOMiseONT.conf
+__pycache__/
+*.pyc
