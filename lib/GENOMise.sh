@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # MODULE GENOMise - genome assembly from long reads
 #
-#   [--exclude-bacteria / --exclude-archaea]   kraken2 on all reads, reads classified under Bacteria / Archaea are removed
+#   REMOVAL OF CONTAMINANT READS (two ways, can be combined; they run in this order before everything else):
+#   [--contam-fasta FILE]                      minimap2 against your contaminant genomes (FASTA): reads whose hits cover >= 50 % of the read
+#                                              (MAPQ >= 20, identity >= 0.85; settings below) are removed (seqkit grep -v)
+#   [--contam-taxa "NAME,TAXID,..."]           blastn of every read against BLAST_DB, MEGAN assignment (blast2rma): reads assigned to one of
+#                                              these taxa, or to anything below them, are removed
 #   [--assemble-organelles]                    bait organelle reads (minimap2) -> Flye (--meta) -> circular? -> organelles/ ->
 #                                              reads that match the organelle assembly are removed from the data set
 #   Flye assembly of the remaining reads (+ polishing iterations)
@@ -14,7 +18,8 @@
 #                   FLAT=1 + POOL=1                             -> every file of every folder = ONE assembly
 # out: $GENOMISE_DIR/<sample>/assembly.fasta (+ assembly_info.txt, flye.log, ...)
 #                          /read_flow.tsv          reads / bases / N50 / mean read Q after every read-removing step
-#                          /kraken/                kraken2 output, report, removed read IDs
+#                          /contamination/         --contam-fasta: hits.paf, contaminant_read_ids.txt, contaminant_summary.tsv (+ reads);
+#                                                  --contam-taxa: taxa/ (BLAST XML, MEGAN .rma6, contaminant_read_ids.txt, contaminant_taxa.tsv)
 #                          /organelles/            organelle contigs (mitochondrion.fasta, chloroplast.fasta), tables, comparisons
 #                          /qc/                    quast, gfastats, inspector, busco, qc_summary.tsv
 #      $GENOMISE_DIR/GENOMise_summary.tsv
@@ -86,7 +91,8 @@ log "  reads from : $GENOMISE_IN"
 log "  output     : $GENOMISE_DIR"
 log "  flye       : $FLYE_READ_TYPE | mode: $MODE_LABEL | threads: $FLYE_THREADS | polishing iterations (-i): $FLYE_ITERATIONS"
 log "  samples    : ${#SAMPLES[@]}$([ "$FLYE_PER_FILE" = 1 ] && echo '  (one assembly per file)')"
-{ [ "$EXCLUDE_BACTERIA" = 1 ] || [ "$EXCLUDE_ARCHAEA" = 1 ]; } && log "  kraken2    : remove reads classified as$([ "$EXCLUDE_BACTERIA" = 1 ] && echo ' Bacteria')$([ "$EXCLUDE_ARCHAEA" = 1 ] && echo ' Archaea') (database: $KRAKEN_DB)"
+[ -z "$CONTAM_FASTA" ] || log "  contaminants (fasta): $CONTAM_FASTA | minimap2 hits with MAPQ >= $CONTAM_MIN_MAPQ and identity >= $CONTAM_MIN_IDENTITY; a read is removed if they cover >= $CONTAM_MIN_FRACTION of it"
+[ -z "$CONTAM_TAXA" ] || log "  contaminants (taxa) : $CONTAM_TAXA | blastn against $(basename "${BLAST_DB:-<BLAST_DB not set>}") -> MEGAN; reads assigned to these taxa or below are removed"
 [ "$ASSEMBLE_ORGANELLES" = 1 ] && log "  organelles : assemble first, then remove their reads (taxon: ${ORGANELLE_TAXON:-none} | ref-mito: ${REF_MITO:-none} | ref-chlo: ${REF_CHLO:-none})"
 log "  QC         : quast=$GENOMISE_QUAST gfastats=$GENOMISE_GFASTATS inspector=$GENOMISE_INSPECTOR busco=$GENOMISE_BUSCO ($BUSCO_DESC)"
 
@@ -104,7 +110,11 @@ if is_dry; then
   for s in "${SAMPLES[@]}"; do
     mapfile -t fl <<<"${FILES_OF[$s]}"
     log "(dry run) [$s] ${#fl[@]} read file(s)"
-    if [ "$EXCLUDE_BACTERIA" = 1 ] || [ "$EXCLUDE_ARCHAEA" = 1 ]; then log "(dry run) [$s] kraken2 --db $KRAKEN_DB ... ; remove reads classified under$([ "$EXCLUDE_BACTERIA" = 1 ] && echo ' Bacteria')$([ "$EXCLUDE_ARCHAEA" = 1 ] && echo ' Archaea')"; fi
+    if [ -n "$CONTAM_FASTA" ]; then
+      log "(dry run) [$s] minimap2 -x map-ont --secondary=no$(awk -v x="$CONTAM_MIN_IDENTITY" 'BEGIN{exit !(x>0)}' && echo ' -c') contaminants.mmi reads > hits.paf   (index: minimap2 -d contaminants.mmi $CONTAM_FASTA)"
+      log "(dry run) [$s] awk: MAPQ >= $CONTAM_MIN_MAPQ, matches/length >= $CONTAM_MIN_IDENTITY, summed hit length / read length >= $CONTAM_MIN_FRACTION -> contaminant_read_ids.txt;  seqkit grep -v -f contaminant_read_ids.txt reads"
+    fi
+    if [ -n "$CONTAM_TAXA" ]; then log "(dry run) [$s] blastn -db $(basename "${BLAST_DB:-<BLAST_DB>}") (all reads) -> blast2rma (MEGAN) -> rma2info -r2c Taxonomy; remove the reads assigned to: $CONTAM_TAXA (or below)"; fi
     if [ "$ASSEMBLE_ORGANELLES" = 1 ]; then
       log "(dry run) [$s] minimap2 bait against organelle references; flye ... --meta (organelles); minimap2 reads -> organelle contigs; remove matching reads"
     fi
@@ -120,13 +130,23 @@ fi
 
 [ ${#SAMPLES[@]} -gt 0 ] || die "no FASTA/FASTQ files found in $GENOMISE_IN"
 need_tool flye
-if [ "$EXCLUDE_BACTERIA" = 1 ] || [ "$EXCLUDE_ARCHAEA" = 1 ]; then
-  need_tool kraken2
-  [ -d "$KRAKEN_DB" ] || die "kraken2 database not found: $KRAKEN_DB"
-  KRAKEN_NODES="$(kraken_nodes "$KRAKEN_DB")"
-  [ -n "$KRAKEN_NODES" ] || die "nodes.dmp not found in $KRAKEN_DB (neither taxonomy/nodes.dmp nor nodes.dmp) - it is needed to find everything below Bacteria. Add it: kraken2-build --download-taxonomy --db $KRAKEN_DB   (see the README, section Kraken2 database)"
+if [ -n "$CONTAM_FASTA" ] || [ "$ASSEMBLE_ORGANELLES" = 1 ]; then need_tool minimap2; fi
+if [ -n "$CONTAM_FASTA" ]; then
+  need_tool seqkit
+  [ -s "$CONTAM_FASTA" ] || die "--contam-fasta file not found or empty: $CONTAM_FASTA"
+  [[ "$CONTAM_MIN_MAPQ" =~ ^[0-9]+$ ]] || die "--contam-min-mapq must be a whole number >= 0 (got '$CONTAM_MIN_MAPQ')"
+  for _v in CONTAM_MIN_IDENTITY CONTAM_MIN_FRACTION; do
+    [[ "${!_v}" =~ ^[0-9]*[.]?[0-9]+$ ]] && awk -v x="${!_v}" 'BEGIN{exit !(x>=0 && x<=1)}' || die "$_v must be a number between 0 and 1 (got '${!_v}')"
+  done
+  awk -v x="$CONTAM_MIN_FRACTION" 'BEGIN{exit !(x>0)}' || die "--contam-min-fraction must be > 0 (0 would remove every read that has any hit... and every read without one)"
 fi
-[ "$ASSEMBLE_ORGANELLES" != 1 ] || need_tool minimap2
+if [ -n "$CONTAM_TAXA" ]; then
+  need_tool blastn; need_tool blastdbcmd; need_tool python3
+  [ -n "$BLAST_DB" ] || die "--contam-taxa needs the BLAST database that contains the taxa (nt): --blast-db /path/to/nt"
+  [ -n "$MEGAN_DIR" ] || die "--contam-taxa needs MEGAN: set MEGAN_DIR in the config file (folder that contains tools/blast2rma)"
+  for _t in blast2rma rma2info; do [ -x "$MEGAN_DIR/tools/$_t" ] || die "$MEGAN_DIR/tools/$_t not found or not executable (MEGAN_DIR)"; done
+  [ -z "$CONTAM_TAXDUMP" ] || [ -s "$CONTAM_TAXDUMP/nodes.dmp" ] || die "--taxdump: $CONTAM_TAXDUMP/nodes.dmp not found (folder of NCBI's taxdump.tar.gz)"
+fi
 [ -z "$REF_MITO" ] || [ -s "$REF_MITO" ] || die "--ref-mito file not found: $REF_MITO"
 [ -z "$REF_CHLO" ] || [ -s "$REF_CHLO" ] || die "--ref-chlo file not found: $REF_CHLO"
 mkdir -p "$GENOMISE_DIR"
@@ -182,7 +202,7 @@ ORG_REF_LIST=""
 if [ "$ASSEMBLE_ORGANELLES" = 1 ]; then prepare_organelle_refs; fi
 
 SUMMARY="$GENOMISE_DIR/GENOMise_summary.tsv"
-printf 'sample\tstatus\tinput_files\treads_input\treads_removed_bacteria_archaea\treads_removed_organelle\treads_used_for_assembly\tcontigs\ttotal_length\tlargest_contig\tN50\tcircular_contigs\tmito_contigs\tchloroplast_contigs\n' > "$SUMMARY.tmp"
+printf 'sample\tstatus\tinput_files\treads_input\treads_removed_contam_fasta\treads_removed_contam_taxa\treads_removed_organelle\treads_used_for_assembly\tcontigs\ttotal_length\tlargest_contig\tN50\tcircular_contigs\tmito_contigs\tchloroplast_contigs\n' > "$SUMMARY.tmp"
 
 stats_of() {  # stats_of assembly_info.txt -> contigs total largest N50 circular
   awk -F'\t' '!/^#/ && NF>=4 {n++; l[n]=$2; t+=$2; if($2>m)m=$2; if($4=="Y")c++}
@@ -306,12 +326,79 @@ organelle_assembly() {  # organelle_assembly OUT READS
   } > "$od/organelle_summary.tsv"
 }
 
+# ---- contaminant FASTA (--contam-fasta): the index is made once, every sample is mapped to it ---------------
+CONTAM_MMI=""
+prepare_contam_index() {
+  local d="$GENOMISE_DIR/contamination" want
+  mkdir -p "$d"; CONTAM_MMI="$d/contaminants.mmi"
+  want="$(readlink -f "$CONTAM_FASTA")|$(stat -c '%s|%Y' "$CONTAM_FASTA")"
+  if [ -s "$CONTAM_MMI" ] && [ "$(cat "$CONTAM_MMI.source" 2>/dev/null || true)" = "$want" ] && [ "$FORCE" != 1 ]; then
+    log "  contaminants: minimap2 index of $(basename "$CONTAM_FASTA") already present - keeping"
+  else
+    log "  contaminants: minimap2 -x map-ont -d contaminants.mmi $(basename "$CONTAM_FASTA")"
+    minimap2 -x map-ont -t "$FLYE_THREADS" -d "$CONTAM_MMI.part" "$CONTAM_FASTA" 2> "$d/minimap2_index.log" \
+      || die "minimap2 could not index $CONTAM_FASTA (see $d/minimap2_index.log)"
+    mv -f "$CONTAM_MMI.part" "$CONTAM_MMI"; printf '%s' "$want" > "$CONTAM_MMI.source"
+  fi
+}
+
+# remove_contam_fasta SAMPLE OUT READS_IN READS_OUT
+#   -> sets CF_N (reads removed). READS_OUT is written only when CF_N > 0. Returns 1 when minimap2 / seqkit fail.
+remove_contam_fasta() {
+  local S="$1" out="$2" in="$3" res="$4" cd hits ids m ext
+  cd="$out/contamination"; hits="$cd/hits.paf"; ids="$cd/contaminant_read_ids.txt"; ext="${in##*.}"
+  mkdir -p "$cd"; CF_N=0
+  m=(minimap2 -x map-ont -t "$FLYE_THREADS" --secondary=no)
+  awk -v x="$CONTAM_MIN_IDENTITY" 'BEGIN{exit !(x>0)}' && m+=(-c)          # matches / alignment length is only exact with base-level alignments (-c)
+  log "[$S] contaminants: ${m[*]} contaminants.mmi <reads> > hits.paf"
+  "${m[@]}" "$CONTAM_MMI" "$in" > "$hits" 2> "$cd/minimap2.log" || { warn "[$S] minimap2 failed (see $cd/minimap2.log)"; return 1; }
+  : > "$ids"; printf 'contaminant_sequence\treads\n' > "$cd/contaminant_summary.tsv"
+  # PAF: 1 read, 2 read length, 3-4 aligned part of the read, 6 contaminant sequence, 10 matches, 11 alignment length, 12 MAPQ
+  awk -v q="$CONTAM_MIN_MAPQ" -v id="$CONTAM_MIN_IDENTITY" -v f="$CONTAM_MIN_FRACTION" -v ids="$ids" -v tab="$cd/contaminant_summary.tsv" '
+    $12>=q && ($11>0 ? $10/$11 : 0)>=id { a[$1]+=($4-$3); L[$1]=$2; if (($4-$3)>b[$1]) { b[$1]=$4-$3; t[$1]=$6 } }
+    END { for (r in a) if (a[r]/L[r]>=f) { print r >> ids; n[t[r]]++ }
+          for (x in n) print x "\t" n[x] >> tab }' "$hits"
+  sort -u -o "$ids" "$ids"
+  CF_N="$(wc -l < "$ids" | tr -d ' ')"
+  [ "$CF_N" -gt 0 ] || { log "[$S] contaminants: no read matches the contaminant FASTA"; return 0; }
+  if [ "$KEEP_CONTAM_READS" = 1 ]; then
+    seqkit grep -f "$ids" "$in" | gzip > "$cd/contaminant_reads.$ext.gz" || { warn "[$S] seqkit failed while saving the contaminant reads"; return 1; }
+  fi
+  seqkit grep -v -f "$ids" "$in" > "$res.part" 2> "$cd/seqkit.log" && mv -f "$res.part" "$res" || { warn "[$S] seqkit grep failed (see $cd/seqkit.log)"; rm -f "$res.part"; return 1; }
+}
+
+# remove_contam_taxa SAMPLE OUT READS_IN READS_OUT
+#   blastn of ALL reads -> MEGAN (blast2rma) -> read -> taxon (rma2info -r2c) -> reads under the contaminant taxa are removed
+#   -> sets CT_N. Returns 1 when a step fails.
+remove_contam_taxa() {
+  local S="$1" out="$2" in="$3" res="$4" cd rma r2c ids
+  cd="$out/contamination/taxa"; ids="$cd/contaminant_read_ids.txt"; r2c="$cd/read_to_taxon.tsv"
+  mkdir -p "$cd"; CT_N=0
+  log "[$S] contaminant taxa: blastn of all reads against $(basename "$BLAST_DB") (this is the slow part), then MEGAN"
+  if ! { ( export BLAST_IN="$in" BLAST_DIR="$cd/blast" BEST_Q_PERCENT=100 LONGEST_PERCENT=100 RANDOM_PERCENT=100; bash "$LIBDIR/blast.sh" ) 2>&1 | tee -a "$cd/blast.log"; }; then
+    warn "[$S] blastn failed (see $cd/blast.log; finished files are kept, rerun to resume)"; return 1
+  fi
+  if ! { ( export XML_DIR="$cd/blast" FASTA_DIR="$cd/blast/fasta" MEGAN_OUT="$cd/megan" NO_SUBDIRS=1 MEGAN_SUMMARY=0; bash "$LIBDIR/MEGANise.sh" ) 2>&1 | tee -a "$cd/megan.log"; }; then
+    warn "[$S] MEGAN (blast2rma) failed (see $cd/megan.log)"; return 1
+  fi
+  rma="$(ls -1 "$cd"/megan/*.rma6 2>/dev/null | head -1 || true)"
+  [ -n "$rma" ] || { warn "[$S] no .rma6 file was made (see $cd/megan.log)"; return 1; }
+  "$MEGAN_DIR/tools/rma2info" -i "$rma" -o "$r2c" -r2c Taxonomy > "$cd/rma2info.log" 2>&1 || { warn "[$S] rma2info failed (see $cd/rma2info.log)"; return 1; }
+  [ -s "$r2c" ] || { warn "[$S] rma2info gave no read assignments (see $cd/rma2info.log)"; return 1; }
+  CT_N="$("${GT[@]}" megan-filter --r2c "$r2c" --taxa "$CONTAM_TAXA" ${CONTAM_TAXDUMP:+--taxdump "$CONTAM_TAXDUMP"} --out-ids "$ids" --stats "$cd/contaminant_taxa.tsv")" \
+    || { warn "[$S] could not decide which reads belong to the contaminant taxa"; return 1; }
+  [ "$CT_N" -gt 0 ] || { log "[$S] contaminant taxa: no read was assigned to them"; return 0; }
+  "${GT[@]}" extract-reads --in "$in" --ids "$ids" --out "$res" --invert >/dev/null || { warn "[$S] removing the reads failed"; return 1; }
+}
+
+if [ -n "$CONTAM_FASTA" ]; then prepare_contam_index; fi
+
 failed=0
 for S in "${SAMPLES[@]}"; do
   out="$GENOMISE_DIR/$S"
   mapfile -t fl <<<"${FILES_OF[$S]}"
   mkdir -p "$out"
-  r_in="-"; r_bact=0; r_org=0; r_used="-"; mito_n=0; chlo_n=0
+  r_in="-"; r_cf=0; r_ct=0; r_org=0; r_used="-"; mito_n=0; chlo_n=0
   if [ -s "$out/assembly.fasta" ] && [ "$FORCE" != 1 ] && [ -s "$out/read_flow.tsv" ]; then
     log "[$S] assembly already present - skipping"; status=skipped_existing
   else
@@ -323,34 +410,38 @@ for S in "${SAMPLES[@]}"; do
     flow_step "$out" "input to GENOMise" "${cur[@]}"
     r_in="$FLOW_LAST_READS"
     need_work=0
-    { [ "$EXCLUDE_BACTERIA" = 1 ] || [ "$EXCLUDE_ARCHAEA" = 1 ] || [ "$ASSEMBLE_ORGANELLES" = 1 ]; } && need_work=1
+    { [ -n "$CONTAM_FASTA" ] || [ -n "$CONTAM_TAXA" ] || [ "$ASSEMBLE_ORGANELLES" = 1 ]; } && need_work=1
     if [ "$need_work" = 1 ]; then
       first="$(gzip -cdf -- "${cur[0]}" 2>/dev/null | head -c1 || true)"
       ext=fastq; [ "$first" = ">" ] && ext=fasta
       merge_reads "$out/reads.all.$ext" "${cur[@]}"
       cur=("$out/reads.all.$ext")
     fi
-    # -- 1. kraken2: remove bacteria / archaea --
-    if [ "$EXCLUDE_BACTERIA" = 1 ] || [ "$EXCLUDE_ARCHAEA" = 1 ]; then
-      kd="$out/kraken"; mkdir -p "$kd"
-      taxa=""; [ "$EXCLUDE_BACTERIA" != 1 ] || taxa="2"; [ "$EXCLUDE_ARCHAEA" != 1 ] || taxa="${taxa:+$taxa,}2157"
-      log "[$S] kraken2: classifying ${r_in} reads"
-      k=(kraken2 --db "$KRAKEN_DB" --threads "$FLYE_THREADS" --output "$kd/kraken2_output.txt" --report "$kd/kraken2_report.txt")
-      # shellcheck disable=SC2206
-      [ -z "$KRAKEN_EXTRA" ] || k+=($KRAKEN_EXTRA)
-      if "${k[@]}" "${cur[0]}" > "$kd/kraken2.log" 2>&1; then
-        "${GT[@]}" kraken-filter --kraken "$kd/kraken2_output.txt" --nodes "$KRAKEN_NODES" --taxa "$taxa" \
-          --in "${cur[0]}" --out "$out/reads.nobact.$ext" --removed "$kd/removed_read_ids.txt" --stats "$kd/removed_summary.tsv" >/dev/null
-        rm -f "${cur[0]}"; cur=("$out/reads.nobact.$ext")
-        flow_step "$out" "after removal of Bacteria/Archaea (kraken2)" "${cur[0]}"
-        r_bact=$((r_in - FLOW_LAST_READS))
-        log "[$S] kraken2: $r_bact reads removed, $FLOW_LAST_READS kept"
+    # -- 0a. contaminant FASTA (minimap2): remove reads that map to the contaminant genomes --
+    if [ -n "$CONTAM_FASTA" ]; then
+      if remove_contam_fasta "$S" "$out" "${cur[0]}" "$out/reads.nocontam.$ext"; then
+        if [ "$CF_N" -gt 0 ]; then rm -f "${cur[0]}"; cur=("$out/reads.nocontam.$ext"); fi
+        cf_before="$FLOW_LAST_READS"
+        flow_step "$out" "after removal of contaminant reads (--contam-fasta)" "${cur[0]}"
+        [ "$FLOW_LAST_READS" = "$((cf_before - CF_N))" ] || warn "[$S] contaminants (fasta): $CF_N read IDs were listed but $((cf_before - FLOW_LAST_READS)) reads were removed - check $out/contamination/"
+        r_cf="$CF_N"; log "[$S] contaminants (fasta): $r_cf reads removed, $FLOW_LAST_READS kept"
       else
-        warn "[$S] kraken2 failed (see $kd/kraken2.log) - the sample is skipped"
-        printf '%s\tFAILED\t%d\t%s\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\n' "$S" "${#fl[@]}" "$r_in" >> "$SUMMARY.tmp"; failed=1; continue
+        printf '%s\tFAILED\t%d\t%s\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\n' "$S" "${#fl[@]}" "$r_in" >> "$SUMMARY.tmp"; failed=1; continue
       fi
     fi
-    # -- 2. organelles first --
+    # -- 0b. contaminant taxa (blastn + MEGAN): remove reads assigned to the taxa or below --
+    if [ -n "$CONTAM_TAXA" ]; then
+      if remove_contam_taxa "$S" "$out" "${cur[0]}" "$out/reads.notaxa.$ext"; then
+        if [ "$CT_N" -gt 0 ]; then rm -f "${cur[0]}"; cur=("$out/reads.notaxa.$ext"); fi
+        ct_before="$FLOW_LAST_READS"
+        flow_step "$out" "after removal of contaminant reads (--contam-taxa)" "${cur[0]}"
+        [ "$FLOW_LAST_READS" = "$((ct_before - CT_N))" ] || warn "[$S] contaminants (taxa): $CT_N reads were to be removed but $((ct_before - FLOW_LAST_READS)) were - check $out/contamination/taxa/"
+        r_ct="$CT_N"; log "[$S] contaminants (taxa): $r_ct reads removed, $FLOW_LAST_READS kept"
+      else
+        printf '%s\tFAILED\t%d\t%s\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\n' "$S" "${#fl[@]}" "$r_in" >> "$SUMMARY.tmp"; failed=1; continue
+      fi
+    fi
+    # -- 1. organelles first --
     if [ "$ASSEMBLE_ORGANELLES" = 1 ]; then
       if [ -n "$ORG_REFS" ]; then
         before="$FLOW_LAST_READS"
@@ -368,7 +459,7 @@ for S in "${SAMPLES[@]}"; do
     fi
     # -- 3. the genome assembly --
     if [ "$need_work" = 1 ]; then
-      [ -s "${cur[0]}" ] || { warn "[$S] no reads left for the assembly"; status=FAILED; failed=1; printf '%s\t%s\t%d\t%s\t%s\t%s\t0\t-\t-\t-\t-\t-\t%s\t%s\n' "$S" "$status" "${#fl[@]}" "$r_in" "$r_bact" "$r_org" "$mito_n" "$chlo_n" >> "$SUMMARY.tmp"; continue; }
+      [ -s "${cur[0]}" ] || { warn "[$S] no reads left for the assembly"; status=FAILED; failed=1; printf '%s\t%s\t%d\t%s\t%s\t%s\t%s\t0\t-\t-\t-\t-\t-\t%s\t%s\n' "$S" "$status" "${#fl[@]}" "$r_in" "$r_cf" "$r_ct" "$r_org" "$mito_n" "$chlo_n" >> "$SUMMARY.tmp"; continue; }
       gzip -f "${cur[0]}"; mv -f "${cur[0]}.gz" "$out/reads_used_for_assembly.$ext.gz"; cur=("$out/reads_used_for_assembly.$ext.gz")
     fi
     flow_step "$out" "reads used for the assembly" "${cur[@]}"
@@ -392,15 +483,18 @@ for S in "${SAMPLES[@]}"; do
   if [ -s "$out/read_flow.tsv" ]; then
     r_in="$(awk -F'\t' 'NR==2{print $2}' "$out/read_flow.tsv")"
     r_used="$(awk -F'\t' '$1=="reads used for the assembly"{print $2}' "$out/read_flow.tsv")"; r_used="${r_used:--}"
-    r_bact="$(awk -F'\t' -v i="$r_in" '/after removal of Bacteria/{print i-$2}' "$out/read_flow.tsv")"; r_bact="${r_bact:-0}"
-    r_org="$(awk -F'\t' '/after removal of organelle reads/{print p-$2} {if($0 !~ /organelle_bait/) p=$2}' "$out/read_flow.tsv")"; r_org="${r_org:-0}"
+    # reads removed by a step = reads before it - reads after it (the row above, ignoring the organelle bait rows)
+    rf() { awk -F'\t' -v pat="$1" 'NR>1 { if ($1 ~ pat) print p-$2; if ($1 !~ /organelle_bait/) p=$2 }' "$out/read_flow.tsv"; }
+    r_cf="$(rf 'contam-fasta')"; r_cf="${r_cf:-0}"
+    r_ct="$(rf 'contam-taxa')"; r_ct="${r_ct:-0}"
+    r_org="$(rf 'after removal of organelle reads')"; r_org="${r_org:-0}"
   fi
   if [ -s "$out/organelles/organelle_contigs.tsv" ]; then
     mito_n="$(awk -F'\t' 'NR>1&&$2=="mito"{n++} END{print n+0}' "$out/organelles/organelle_contigs.tsv")"
     chlo_n="$(awk -F'\t' 'NR>1&&$2=="chlo"{n++} END{print n+0}' "$out/organelles/organelle_contigs.tsv")"
   fi
   if [ -s "$out/assembly_info.txt" ]; then st="$(stats_of "$out/assembly_info.txt")"; else st=$'-\t-\t-\t-\t-'; fi
-  printf '%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$S" "$status" "${#fl[@]}" "$r_in" "$r_bact" "$r_org" "$r_used" "$st" "$mito_n" "$chlo_n" >> "$SUMMARY.tmp"
+  printf '%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$S" "$status" "${#fl[@]}" "$r_in" "$r_cf" "$r_ct" "$r_org" "$r_used" "$st" "$mito_n" "$chlo_n" >> "$SUMMARY.tmp"
   [ "$status" = FAILED ] || log "[$S] $status: $(printf '%s' "$st" | awk -F'\t' '{printf "%s contigs, %s bp, N50 %s, %s circular", $1,$2,$4,$5}')"
 done
 mv "$SUMMARY.tmp" "$SUMMARY"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Helpers of the GENOMise module (called from lib/GENOMise.sh).  Standard library only (matplotlib for the dot plot).
 
-  kraken-filter   remove the reads that kraken2 put into Bacteria (and optionally Archaea)
+  megan-filter    IDs of the reads MEGAN assigned to the contaminant taxa (--contam-taxa) or to anything below them
   bait-reads      reads that align to organelle references (minimap2 PAF)  -> read ID list
   extract-reads   write the reads of an ID list (or all the others with --invert)
   classify-contigs   organelle contigs -> mitochondrion / chloroplast / other (PAF against the references + Flye assembly_info)
@@ -92,7 +92,7 @@ def cmd_extract_reads(a):
 
 
 # ----------------------------------------------------------------------------------------------------------------
-# kraken2: remove bacteria
+# NCBI taxonomy dump (nodes.dmp / names.dmp) helpers
 # ----------------------------------------------------------------------------------------------------------------
 def load_parents(nodes):
     par = {}
@@ -104,53 +104,114 @@ def load_parents(nodes):
     return par
 
 
-def cmd_kraken_filter(a):
-    taxa = {int(x) for x in a.taxa.split(",") if x}
-    par = load_parents(a.nodes)
-    memo = {}
-
-    def under(t):
-        if t in memo:
-            return memo[t]
-        seen, cur, res = [], t, False
-        while cur in par and cur not in seen:
-            if cur in taxa:
-                res = True
-                break
-            seen.append(cur)
-            nxt = par[cur]
-            if nxt == cur:
-                break
-            cur = nxt
-        for s in seen:
-            memo[s] = res
-        memo[t] = res
-        return res
-
-    drop = set()
-    n_class = 0
-    with open(a.kraken) as fh:
+# ----------------------------------------------------------------------------------------------------------------
+# contaminant taxa (--contam-taxa): reads that MEGAN assigned to one of the taxa, or to anything below them
+# ----------------------------------------------------------------------------------------------------------------
+def load_sci_names(names_dmp):
+    d = {}
+    with open(names_dmp) as fh:
         for line in fh:
-            f = line.rstrip("\n").split("\t")
-            if len(f) < 3 or f[0] != "C":
+            f = [x.strip() for x in line.split("|")]
+            if len(f) >= 4 and f[3] == "scientific name":
+                d.setdefault(f[1].lower(), int(f[0]))
+    return d
+
+
+def entrez_ancestors(taxids):
+    """{taxid: {itself + all its ancestors}} from NCBI Taxonomy (efetch, 100 ids per request)"""
+    out, ids = {}, sorted(taxids)
+    for i in range(0, len(ids), 100):
+        x = eutils("efetch", db="taxonomy", id=",".join(map(str, ids[i:i + 100])), retmode="xml")
+        for tx in ET.fromstring(x).findall("Taxon"):
+            tid = int(tx.findtext("TaxId"))
+            anc = {int(t.findtext("TaxId")) for t in tx.findall("LineageEx/Taxon") if (t.findtext("TaxId") or "").isdigit()}
+            anc.add(tid)
+            out[tid] = anc
+            for aka in (tx.findtext("AkaTaxIds") or "").split(","):      # merged / renamed taxids point to the current one
+                if aka.strip().isdigit():
+                    out[int(aka)] = anc
+    return out
+
+
+def cmd_megan_filter(a):
+    """rma2info -r2c Taxonomy output (read <TAB> taxid ...)  ->  IDs of the reads assigned to the contaminant taxa (or below)"""
+    global EUTILS_HINT
+    EUTILS_HINT = "Give the NCBI taxonomy dump of your computer instead (--taxdump DIR, the folder with nodes.dmp and names.dmp) or give TaxIDs."
+    specs = [x.strip() for x in re.split(r"[;,]", a.taxa) if x.strip()]
+    if not specs:
+        sys.exit("genomise_tools: --contam-taxa is empty")
+    par = names = None
+    if a.taxdump:
+        nodes = os.path.join(a.taxdump, "nodes.dmp")
+        if not os.path.isfile(nodes):
+            sys.exit(f"genomise_tools: {nodes} not found (--taxdump needs the folder of taxdump.tar.gz: nodes.dmp, names.dmp)")
+        par = load_parents(nodes)
+        nm = os.path.join(a.taxdump, "names.dmp")
+        names = load_sci_names(nm) if os.path.isfile(nm) else {}
+    wanted = {}                                   # taxid -> the text the user typed
+    for sp in specs:
+        if re.fullmatch(r"\d+", sp):
+            tid = int(sp)
+        elif names is not None and sp.lower() in names:
+            tid = names[sp.lower()]
+        elif names is not None:
+            sys.exit(f"genomise_tools: taxon '{sp}' not found in {a.taxdump}/names.dmp (scientific names only; or give its TaxID)")
+        else:
+            ids = [e.text for e in ET.fromstring(eutils("esearch", db="taxonomy", term=sp, retmax=1)).findall(".//IdList/Id")]
+            if not ids:
+                sys.exit(f"genomise_tools: NCBI taxonomy does not know '{sp}'")
+            tid = int(ids[0])
+        wanted[tid] = sp
+    assigned = {}                                  # read -> taxid
+    with open(a.r2c, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if not line.strip() or line.startswith("#"):
                 continue
-            n_class += 1
-            m = re.search(r"taxid\s+(\d+)", f[2]) or re.fullmatch(r"\s*(\d+)\s*", f[2])   # "Escherichia coli (taxid 562)" or "562"
-            if m and under(int(m.group(1))):
-                drop.add(f[1].split()[0])
-    n_in = n_out = 0
-    with open(a.out, "w") as out, open(a.removed, "w") as rm:
-        for hdr, seq, qual in read_records(a.inp):
-            n_in += 1
-            if rid(hdr) in drop:
-                rm.write(rid(hdr) + "\n")
-            else:
-                write_record(out, hdr, seq, qual)
-                n_out += 1
+            f = line.rstrip("\n").split("\t")
+            if len(f) < 2:
+                continue
+            m = re.match(r"\s*(-?\d+)", f[1])
+            if m and int(m.group(1)) > 0:          # MEGAN: -1 / -2 / -3 = no hits / not assigned / low complexity
+                assigned[f[0].split()[0]] = int(m.group(1))
+    uniq = set(assigned.values())
+    if par is not None:
+        memo = {}
+
+        def anc(t):
+            if t not in memo:
+                chain, cur = {t}, t
+                while cur in par and par[cur] != cur and par[cur] not in chain:
+                    cur = par[cur]
+                    chain.add(cur)
+                memo[t] = chain
+            return memo[t]
+        lineage = {t: anc(t) for t in uniq}
+    else:
+        lineage = entrez_ancestors(uniq | set(wanted)) if uniq else {}
+    counts = {t: 0 for t in wanted}
+    drop, unknown = [], 0
+    for r, t in assigned.items():
+        chain = lineage.get(t)
+        if chain is None:
+            unknown += 1
+            continue
+        hit = [w for w in wanted if w in chain]
+        if hit:
+            drop.append(r)
+            for w in hit:
+                counts[w] += 1
+    with open(a.out_ids, "w") as fo:
+        for r in drop:
+            fo.write(r + "\n")
     with open(a.stats, "w") as st:
-        st.write("reads_in\tclassified_by_kraken\tremoved\tkept\tpct_removed\n")
-        st.write(f"{n_in}\t{n_class}\t{n_in - n_out}\t{n_out}\t{(100.0 * (n_in - n_out) / n_in) if n_in else 0:.2f}\n")
-    print(f"{n_in}\t{n_in - n_out}\t{n_out}")
+        st.write("contaminant_taxon\ttaxid\treads_assigned_to_it_or_below\n")
+        for w, sp in wanted.items():
+            st.write(f"{sp}\t{w}\t{counts[w]}\n")
+        st.write(f"(all contaminant taxa)\t-\t{len(drop)}\n")
+        st.write(f"(reads assigned to any taxon)\t-\t{len(assigned)}\n")
+        if unknown:
+            st.write(f"(reads whose taxon is unknown to the taxonomy)\t-\t{unknown}\n")
+    print(len(drop))
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -397,6 +458,9 @@ QUERIES = {
 STOP_RANKS = {"phylum", "kingdom", "superkingdom", "domain", "clade", "no rank-top"}
 
 
+EUTILS_HINT = "Download the organelle genomes yourself and give them with --ref-mito / --ref-chlo."
+
+
 def eutils(tool, **params):
     params.setdefault("tool", "GENOMiseONT")
     if os.environ.get("NCBI_API_KEY"):
@@ -411,7 +475,7 @@ def eutils(tool, **params):
         except Exception as e:                  # network / rate limit
             last = e
             time.sleep(1.5 * (attempt + 1))
-    sys.exit(f"genomise_tools: cannot reach NCBI ({last}). Download the organelle genomes yourself and give them with --ref-mito / --ref-chlo.")
+    sys.exit(f"genomise_tools: cannot reach NCBI ({last}). {EUTILS_HINT}")
 
 
 def resolve_taxon(name):
@@ -530,10 +594,9 @@ def cmd_qc_summary(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = p.add_subparsers(dest="cmd", required=True)
-    k = sp.add_parser("kraken-filter")
-    k.add_argument("--kraken", required=True); k.add_argument("--nodes", required=True); k.add_argument("--taxa", default="2")
-    k.add_argument("--in", dest="inp", required=True); k.add_argument("--out", required=True)
-    k.add_argument("--removed", required=True); k.add_argument("--stats", required=True); k.set_defaults(f=cmd_kraken_filter)
+    mf = sp.add_parser("megan-filter")
+    mf.add_argument("--r2c", required=True); mf.add_argument("--taxa", required=True); mf.add_argument("--taxdump", default="")
+    mf.add_argument("--out-ids", required=True); mf.add_argument("--stats", required=True); mf.set_defaults(f=cmd_megan_filter)
     b = sp.add_parser("bait-reads")
     b.add_argument("--paf", required=True); b.add_argument("--min-frac", type=float, default=0.5); b.add_argument("--min-aln", type=int, default=1000)
     b.add_argument("--out-ids", required=True); b.add_argument("--out-types", required=True); b.set_defaults(f=cmd_bait_reads)

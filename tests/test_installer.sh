@@ -25,7 +25,19 @@ fi
 exit 0
 STUB
 chmod +x "$T/bin/mamba"
-for t in curl wget; do printf '#!/usr/bin/env bash\necho "%s $*" >> %s/downloads.log\nexit 22\n' $t "$T" > "$T/bin/$t"; chmod +x "$T/bin/$t"; done   # no real downloads
+cat > "$T/bin/curl" <<STUB
+#!/usr/bin/env bash
+echo "curl \$*" >> $T/downloads.log
+url="\${@: -1}"; out=""; while [ \$# -gt 0 ]; do [ "\$1" = -o ] && out="\$2"; shift; done
+case "\$url" in
+  */MEGAN_Community_unix_*.sh)    # a stand-in for the MEGAN installer: 'sh installer -q -dir DIR' makes DIR/tools/blast2rma
+    [ -n "\${STUB_NO_MEGAN:-}" ] && exit 22
+    printf '#!/bin/sh\\n[ "\$1" = -q ] && [ "\$2" = -dir ] || exit 3\\nmkdir -p "\$3/tools" && printf "#!/bin/sh\\\\necho blast2rma\\\\n" > "\$3/tools/blast2rma" && chmod +x "\$3/tools/blast2rma"\\n' > "\$out"; exit 0;;
+  *) exit 22;;
+esac
+STUB
+chmod +x "$T/bin/curl"
+printf '#!/usr/bin/env bash\necho "wget $*" >> %s/downloads.log\nexit 22\n' "$T" > "$T/bin/wget"; chmod +x "$T/bin/wget"   # no real downloads, except the stand-in MEGAN installer
 fail=0
 ck() { if eval "$2"; then echo "  ok    $1"; else echo "  FAIL  $1"; fail=$((fail+1)); fi; }
 run() {  # run NAME args...  (a fresh copy of the package so the real config is not touched)
@@ -41,16 +53,19 @@ CONF="$T/bA/config/GENOMiseONT.conf"; Y="$T/yaml.env"
 ck "rc 0" 'grep -q "rc=0" $T/outA.txt'
 ck "the programs you gave are not in the environment file" '! grep -qE "samtools|minimap2|flye" $Y'
 ck "conf: your programs are written to the config" 'grep -qx "SAMTOOLS_BIN=$T/own/samtools" $CONF && grep -qx MINIMAP2_BIN=$T/own/minimap2 $CONF && grep -qx FLYE_BIN=$T/own/flye $CONF'
-ck "env yaml has nanofilt kraken2 quast gfastats inspector" 'for p in nanofilt kraken2 quast gfastats inspector; do grep -q "$p" $Y || exit 1; done'
-ck "the tools of the other pipelines are NOT installed" '! grep -qE "blast|mafft|fastme|cd-hit|raxml|mrbayes" $Y'
+ck "env yaml has nanofilt quast gfastats inspector seqkit" 'for p in nanofilt quast gfastats inspector seqkit; do grep -q "$p" $Y || exit 1; done'
+ck "BLAST+ is in the environment; the tools of the other pipelines are NOT" 'grep -q "blast" $Y && ! grep -qE "mafft|fastme|cd-hit|raxml|mrbayes" $Y'
 ck "BUSCO has its own environment (env_busco), not in the main one" '! grep -q busco $Y && grep -q busco $T/yaml.env_busco && [ -x $T/bA/tools/env_busco/bin/busco ]'
 ck "conf BUSCO_ENV_BIN" 'grep -qx "BUSCO_ENV_BIN=$T/bA/tools/env_busco/bin" $CONF'
-for v in "FLYE_BIN:flye" "NANOFILT_BIN:NanoFilt" "KRAKEN2_BIN:kraken2" "QUAST_BIN:quast.py" "GFASTATS_BIN:gfastats" "INSPECTOR_BIN:inspector.py"; do
+for v in "FLYE_BIN:flye" "NANOFILT_BIN:NanoFilt" "SEQKIT_BIN:seqkit" "QUAST_BIN:quast.py" "GFASTATS_BIN:gfastats" "INSPECTOR_BIN:inspector.py"; do
   case "$v" in FLYE_BIN*) continue;; esac
   ck "conf ${v%%:*} from the environment" 'grep -qx "${v%%:*}=$T/bA/tools/env/bin/${v#*:}" $CONF'
 done
-ck "BUSCO / Kraken2 databases are not downloaded (hint printed)" 'grep -q "kraken-db" $T/outA.txt && grep -qi "busco" $T/outA.txt'
-ck "no --with-nt option (this package needs no BLAST database)" 'cd $T/bA && ! ./install.sh --help | grep -q "with-nt"'
+ck "BUSCO datasets are not downloaded and --contam-taxa hint is printed" 'grep -q "contam-taxa" $T/outA.txt && grep -qi "busco" $T/outA.txt'
+ck "no Kraken2 anywhere in the installer output, yaml or config" '! grep -qi kraken $T/outA.txt $Y $CONF'
+ck "conf BLASTN_BIN / BLASTDBCMD_BIN from the environment" 'grep -qx "BLASTN_BIN=$T/bA/tools/env/bin/blastn" $CONF && grep -qx "BLASTDBCMD_BIN=$T/bA/tools/env/bin/blastdbcmd" $CONF'
+ck "MEGAN is downloaded and installed unattended into tools/megan, and MEGAN_DIR is in the config" '[ -x $T/bA/tools/megan/tools/blast2rma ] && grep -qx "MEGAN_DIR=$T/bA/tools/megan" $CONF && grep -q "MEGAN_Community_unix_6_25_10.sh" $T/downloads.log'
+ck "--with-nt and --megan-dir are offered" 'cd $T/bA && ./install.sh --help | grep -q -- "--with-nt" && ./install.sh --help | grep -q -- "--megan-dir"'
 
 echo "B: BUSCO environment fails alone"
 STUB_FAIL_BUSCO=1 run B --skip-tool pod5
@@ -62,7 +77,6 @@ run B2 --skip-env --busco-path "$T/own/busco" --skip-tool pod5
 ck "conf BUSCO_BIN = own" 'grep -qx "BUSCO_BIN=$T/own/busco" $T/bB2/config/GENOMiseONT.conf'
 run B3 --skip-busco --skip-tool pod5
 ck "no BUSCO environment with --skip-busco" '[ ! -e $T/bB3/tools/env_busco ] && ! grep -q busco $T/yaml.env'
-ck "no MEGAN anywhere in the installer output or config" '! grep -qi megan $T/outA.txt && ! grep -qi megan $CONF'
 ck "POD5_BIN (pip into env)" 'grep -qx "POD5_BIN=$T/bA/tools/env/bin/pod5" $CONF'
 ck "ENV_BIN" 'grep -qx "ENV_BIN=$T/bA/tools/env/bin" $CONF'
 ck "install record exists with the package folder" 'grep -qx "bundle=$T/bA" $T/bA/tools/.GENOMiseONT_install'
@@ -76,11 +90,27 @@ echo "D: bad paths"
 run D --flye-path "$T/own/nonexistent"
 ck "stops with a clear message" 'grep -q "not an executable" $T/outD.txt'
 
+echo "A2: BLAST+ given by the user, MEGAN skipped / given by the user, NT database"
+mkdir -p "$T/ownmegan/tools"; printf '#!/bin/sh\necho own\n' > "$T/ownmegan/tools/blast2rma"; chmod +x "$T/ownmegan/tools/blast2rma"
+run A2 --blast-path "$T/ownblast" --skip-megan
+CONF2="$T/bA2/config/GENOMiseONT.conf"
+ck "own BLAST+ is used" 'grep -qx "BLASTN_BIN=$T/ownblast/blastn" $CONF2 && grep -qx "BLASTDBCMD_BIN=$T/ownblast/blastdbcmd" $CONF2 && grep -qx "UPDATE_BLASTDB_BIN=$T/ownblast/update_blastdb.pl" $CONF2'
+ck "blast is not in the environment file" '! grep -q blast $T/yaml.env'
+ck "--skip-megan: no MEGAN installed, no MEGAN_DIR" '[ ! -e $T/bA2/tools/megan ] && ! grep -q "^MEGAN_DIR" $CONF2'
+run A3 --blast-path "$T/ownblast" --megan-dir "$T/ownmegan" --with-nt "$T/ntdb"
+CONF3="$T/bA3/config/GENOMiseONT.conf"
+ck "--megan-dir: MEGAN_DIR = your folder, nothing downloaded" 'grep -qx "MEGAN_DIR=$T/ownmegan" $CONF3 && [ ! -e $T/bA3/tools/megan ]'
+ck "--with-nt: update_blastdb.pl ran in the folder and BLAST_DB is set" '[ -d $T/ntdb ] && grep -qx "BLAST_DB=$T/ntdb/nt" $CONF3'
+STUB_NO_MEGAN=1 run A4 --blast-path "$T/ownblast"
+ck "MEGAN download fails: reported as a problem, rc 0, no MEGAN_DIR" 'grep -q "MEGAN download failed" $T/outA4.txt && grep -q "rc=0" $T/outA4.txt && ! grep -q "^MEGAN_DIR" $T/bA4/config/GENOMiseONT.conf'
+run A5 --blast-path "$T/ownblast" --dry-run
+ck "dry run: MEGAN installer shown, nothing installed or written" 'grep -q "sh .*MEGAN_Community_unix.*-q -dir" $T/outA5.txt && [ ! -e $T/bA5/tools/megan ] && [ ! -e $T/bA5/config/GENOMiseONT.conf ]'
+
 echo "E: other pipelines' options are unknown to the installer"
-run E --megan-dir "$T/own"
-ck "--megan-dir refused" 'grep -q "unknown option" $T/outE.txt'
-run E2 --mafft-path "$T/own/mafft"
-ck "--mafft-path refused" 'grep -q "unknown option" $T/outE2.txt'
+run E --mafft-path "$T/own/mafft"
+ck "--mafft-path refused" 'grep -q "unknown option" $T/outE.txt'
+run E2 --raxml-ng-path "$T/own/raxml-ng"
+ck "--raxml-ng-path refused" 'grep -q "unknown option" $T/outE2.txt'
 
 echo "F: dry run writes nothing; unknown --skip-tool"
 run F --dry-run

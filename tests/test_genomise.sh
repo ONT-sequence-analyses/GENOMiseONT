@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GENOMise (Kraken2 removal of Bacteria/Archaea, organelle assembly, organelle references, QC tools, BUSCO) with stand-in programs
+# GENOMise (organelle assembly, organelle references, QC tools, BUSCO) with stand-in programs; contaminant removal: test_contam.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; LIB="$HERE/../lib"
 B="$HERE/../bin/GENOMiseONT"
@@ -26,36 +26,8 @@ open(sys.argv[1], "w").write("".join(f">{n}\n{s(3000)}\n" for n in names))
 open(sys.argv[2], "w").write(">mito|ref1 test mitochondrion\n" + "ACGT" * 1500 + "\n")
 open(sys.argv[3], "w").write(">chlo|ref1 test chloroplast\n" + "ACGT" * 3000 + "\n")
 PY
-mkdir -p "$T/kdb/taxonomy"; echo "k2" > "$T/kdb/hash.k2d"
-printf '1\t|\t1\t|\tno rank\t|\n131567\t|\t1\t|\tno rank\t|\n2\t|\t131567\t|\tsuperkingdom\t|\n2157\t|\t131567\t|\tsuperkingdom\t|\n562\t|\t2\t|\tspecies\t|\n2173\t|\t2157\t|\tspecies\t|\n9606\t|\t1\t|\tspecies\t|\n' > "$T/kdb/taxonomy/nodes.dmp"
-export MOCK_FLYE_READS="$T/flye_reads.txt" MOCK_KRAKEN_ARGS="$T/kraken_args.txt" MOCK_BUSCO_ARGS="$T/busco_args.txt" MOCK_QUAST_ARGS="$T/quast_args.txt" MOCK_INSPECTOR_ARGS="$T/insp_args.txt" MOCK_MINIMAP2_ARGS="$T/mm2_args.txt" MOCK_FLYE_ARGS="$T/flye_args.txt"
+export MOCK_FLYE_READS="$T/flye_reads.txt" MOCK_BUSCO_ARGS="$T/busco_args.txt" MOCK_QUAST_ARGS="$T/quast_args.txt" MOCK_INSPECTOR_ARGS="$T/insp_args.txt" MOCK_MINIMAP2_ARGS="$T/mm2_args.txt" MOCK_FLYE_ARGS="$T/flye_args.txt"
 S() { col "$1/GENOMise_summary.tsv" "$2" | head -1; }   # S OUTDIR COLUMN
-
-echo "-- GENOMise: remove Bacteria / Archaea reads (Kraken2)"
-tf "--exclude-bacteria without --kraken-db fails" "$B" GENOMise -i "$T/g.fasta" -o "$T/k0" $C --exclude-bacteria
-logq "kraken-db" "  and says which option is missing"
-mkdir -p "$T/kdb_empty/taxonomy"; tf "a database folder without hash.k2d is rejected" "$B" GENOMise -i "$T/g.fasta" -o "$T/k0b" $C --exclude-bacteria --kraken-db "$T/kdb_empty"
-mkdir -p "$T/kdb_flat"; echo "k2" > "$T/kdb_flat/hash.k2d"; cp "$T/kdb/taxonomy/nodes.dmp" "$T/kdb_flat/nodes.dmp"
-: > "$T/kraken_args.txt"; : > "$T/flye_reads.txt"
-t "kraken2 database with nodes.dmp next to hash.k2d (newer prebuilt archives)" "$B" GENOMise -i "$T/g.fasta" -o "$T/k1f" $C --exclude-bacteria --kraken-db "$T/kdb_flat" --skip-busco
-[ "$(S "$T/k1f" reads_removed_bacteria_archaea)" = 4 ] && ok "  bacterial reads removed with that database" || bad "flat kraken db: $(S "$T/k1f" reads_removed_bacteria_archaea)"
-: > "$T/kraken_args.txt"; : > "$T/flye_reads.txt"
-t "--exclude-bacteria"                       "$B" GENOMise -i "$T/g.fasta" -o "$T/k1" $C --exclude-bacteria --kraken-db "$T/kdb" --skip-busco
-[ "$(S "$T/k1" reads_removed_bacteria_archaea)" = 4 ] && ok "  4 bacterial reads removed (archaeal reads stay)" || bad "bacteria removed: $(S "$T/k1" reads_removed_bacteria_archaea)"
-[ "$(S "$T/k1" reads_used_for_assembly)" = 33 ] && ok "  33 reads assembled" || bad "reads used: $(S "$T/k1" reads_used_for_assembly)"
-fileq "--db $T/kdb" "$T/kraken_args.txt" "  kraken2 called with the database"
-has "$T/k1/g/kraken/removed_summary.tsv"; has "$T/k1/g/read_flow.tsv"
-fileq "after removal of Bacteria" "$T/k1/g/read_flow.tsv" "  read_flow.tsv lists the step"
-zcat "$T/k1/g/reads_used_for_assembly.fasta.gz" | grep -q '^>bact' && bad "bacterial read in the assembly input" || ok "  no bacterial read in the reads used for the assembly"
-t "--exclude-archaea as well"                "$B" GENOMise -i "$T/g.fasta" -o "$T/k2" $C --exclude-bacteria --exclude-archaea --kraken-db "$T/kdb" --skip-busco
-[ "$(S "$T/k2" reads_removed_bacteria_archaea)" = 6 ] && ok "  6 reads removed (4 bacteria + 2 archaea)" || bad "removed: $(S "$T/k2" reads_removed_bacteria_archaea)"
-t "--exclude-archaea alone"                  "$B" GENOMise -i "$T/g.fasta" -o "$T/k3" $C --exclude-archaea --kraken-db "$T/kdb" --skip-busco
-[ "$(S "$T/k3" reads_removed_bacteria_archaea)" = 2 ] && ok "  2 archaeal reads removed" || bad "removed: $(S "$T/k3" reads_removed_bacteria_archaea)"
-hasnot "$T/k1/g/organelles"
-MOCK_KRAKEN_FAIL=1 tf "a failing kraken2 fails the sample (not silently ignored)" "$B" GENOMise -i "$T/g.fasta" -o "$T/k4" $C --exclude-bacteria --kraken-db "$T/kdb" --skip-busco
-grep -q "FAILED" "$T/k4/GENOMise_summary.tsv" && ok "  FAILED in the summary" || bad "summary: $(cat "$T/k4/GENOMise_summary.tsv" 2>/dev/null)"
-t "dry run lists the kraken step and runs nothing" "$B" GENOMise -i "$T/g.fasta" -o "$T/k5" $C --exclude-bacteria --kraken-db "$T/kdb" --dry-run
-logq "kraken2" "  dry run mentions kraken2"; hasnot "$T/k5/g"
 
 echo "-- GENOMise: --assemble-organelles with reference files, reads of the organelles removed before the genome assembly"
 : > "$T/flye_reads.txt"; : > "$T/flye_args.txt"
@@ -83,9 +55,6 @@ t "only --ref-mito"                          "$B" GENOMise -i "$T/g.fasta" -o "$
 hasnot "$T/og2/g/organelles/comparison_chlo.tsv"
 tf "--assemble-organelles without any reference or taxon" "$B" GENOMise -i "$T/g.fasta" -o "$T/og3" $C --assemble-organelles --skip-busco
 logq "organelle-taxon" "  message names the options to use"
-t "kraken + organelles together"             "$B" GENOMise -i "$T/g.fasta" -o "$T/og4" $C --exclude-bacteria --exclude-archaea --kraken-db "$T/kdb" --assemble-organelles --ref-mito "$T/mito.fa" --ref-chlo "$T/chlo.fa" --skip-busco
-[ "$(S "$T/og4" reads_input)" = 37 ] && [ "$(S "$T/og4" reads_removed_bacteria_archaea)" = 6 ] && [ "$(S "$T/og4" reads_removed_organelle)" = 9 ] && [ "$(S "$T/og4" reads_used_for_assembly)" = 22 ] && ok "  37 -> -6 (Bacteria/Archaea) -> -9 (organelles) -> 22 reads assembled" || bad "funnel: $(cat "$T/og4/GENOMise_summary.tsv")"
-[ "$(wc -l < "$T/og4/g/read_flow.tsv")" -ge 5 ] && ok "  read_flow.tsv has every step" || bad "read_flow: $(cat "$T/og4/g/read_flow.tsv")"
 MOCK_MINIMAP2_FAIL="-x map-ont" t "failing minimap2 bait step: warning, the genome is still assembled from all reads" "$B" GENOMise -i "$T/g.fasta" -o "$T/og5" $C --assemble-organelles --ref-mito "$T/mito.fa" --skip-busco
 logq "minimap2 (bait) failed" "  warning names the step"; [ "$(S "$T/og5" reads_removed_organelle)" = 0 ] && [ "$(S "$T/og5" reads_used_for_assembly)" = 37 ] && ok "  no read removed (37 assembled)" || bad "og5: $(cat "$T/og5/GENOMise_summary.tsv")"
 

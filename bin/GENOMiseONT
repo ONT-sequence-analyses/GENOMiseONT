@@ -8,6 +8,8 @@ export ONTANALYZER_HOME="$(cd "$(dirname "$SELF")/.." && pwd)"
 . "$ONTANALYZER_HOME/lib/common.sh"
 # shellcheck disable=SC1091
 . "$ONTANALYZER_HOME/lib/check.sh"
+# shellcheck disable=SC1091
+. "$ONTANALYZER_HOME/lib/help.sh"
 VERSION="$(cat "$ONTANALYZER_HOME/VERSION" 2>/dev/null || echo dev)"
 ORIG_CMDLINE="$*"
 
@@ -15,96 +17,8 @@ MODULES="basecalling cleanreads GENOMise"
 W_BC="basecalling-cleanreads"
 W_MAIN="basecalling-cleanreads-GENOMise"
 
-usage() {
-cat <<EOF
-GENOMiseONT $VERSION - nanopore pod5 data -> duplex reads -> clean reads -> genome assembly (Flye) with quality reports
-
-MODULES (each can be run on its own)
-  basecalling   pod5 folder -> duplex BAM per barcode (or for the whole run) + duplex count table
-                  multiplexing kit : dorado basecaller --kit-name -> dorado demux -> pod5 subset per barcode -> dorado duplex
-                  other kits       : dorado duplex on the whole run
-  cleanreads    duplex BAM/FASTQ -> clean FASTQ + FASTA + report of the reads left after every step
-                  remove simplex reads that contributed to duplex reads -> dorado demux again (multiplexed) or
-                  dorado trim --no-trim-primers (not multiplexed) -> porechop -> NanoFilt (avg Q, length, GC) -> rename
-  GENOMise      FASTA/FASTQ -> genome assembly with Flye (+ polishing) and assembly quality reports
-                  --exclude-bacteria      remove bacterial reads (kraken2) before assembling
-                  --assemble-organelles   first assemble mitochondrion / plastid (own sub-folder), remove their reads, then assemble the rest
-                  quality: QUAST, gfastats, Inspector, BUSCO (lineage given, or auto-lineage)
-
-WORKFLOWS (modules chained; the output of one is the input of the next)
-    $W_MAIN    pod5 folder -> duplex BAMs -> clean reads -> one assembly per barcode      ('all' is an alias)
-    $W_BC                  pod5 folder -> duplex BAMs -> clean reads (stops before the assembly)
-  Run one as:  GENOMiseONT $W_MAIN -i POD5_DIR -o OUTDIR --kit KIT        (-i = input of the FIRST module)
-  Several kinds of nanopore analyses (BLAST + MEGAN, phylogenetic trees ...) are in the multi-purpose package ONTanalyzer;
-  all packages: https://github.com/ONT-sequence-analyses
-
-NESTED INPUT FOLDERS
-  Give a folder with sub-folders and EVERY folder (any depth) that directly holds the input files of the first module
-  (.pod5 | BAM/FASTQ | FASTA/FASTQ) is analysed on its own. Its results go to OUTDIR/<path below -i>/,
-  every result folder holds input_path.txt and OUTDIR/unit_map.tsv lists input folder -> result folder -> status.
-  *_fail, *_skip and hidden folders (and unclassified* for BAM/FASTQ) are left out. A failing folder does not stop the others
-  (exit status 1); rerun to resume. OUTDIR also gets combined_read_statistics.tsv and combined_report.html over all folders.
-  --flat   (cleanreads and GENOMise, NOT basecalling)  no splitting: ONE run, results together in OUTDIR;
-           a folder with sub-folders = one sample per sub-folder (GENOMise: one assembly per sub-folder)
-  --pool   merge the reads of the files into ONE sample (with --flat: the reads of all folders)
-
-OTHER COMMANDS
-  check [module|workflow]   verify tools, GPU, databases    (default: everything)
-  report -o OUTDIR          rebuild the HTML report(s) of a finished run   (a report is written automatically at the end of every run)
-  workflows                 list the workflows
-  version
-
-OPTIONS
-  -i, --input PATH      (aliases: --pod5 --bam --fastq --fasta) input of the first module:
-                          basecalling  pod5 folder (or a parent folder: see NESTED INPUT FOLDERS)
-                          cleanreads   one BAM/FASTQ file (= 1 sample); a folder with BAM/FASTQ files (1 sample per file)
-                          GENOMise     one FASTA/FASTQ file; or a folder of them (assembled together, or --flye-per-file)
-                        Without -i a single module takes the output of the previous module from -o OUTDIR.
-  -o, --outdir DIR      output folder; creates 01_basecalling 02_cleanreads 03_GENOMise logs
-                        GENOMise without -o: ./GENOMise_out (./metaGENOMise_out with --meta). A GENOMise run with -i writes the
-                        assemblies directly into this folder; in a workflow they go to <outdir>/03_GENOMise
-  -n, --name NAME       run name used in file names (default: name of the output folder; nested folders: NAME_<folder path>)
-  -c, --config FILE     config file (default: ./GENOMiseONT.conf, ~/.config/GENOMiseONT/, <bundle>/config/GENOMiseONT.conf)
-  -t, --threads N       threads
-      --kit NAME        sequencing kit, e.g. SQK-NBD114-24   (basecalling, cleanreads; or KIT_NAME in the config)
-      --multiplexed yes|no   override the kit lookup. A kit that is not in the built-in list makes GENOMiseONT ask.
-      --flat / --pool   see NESTED INPUT FOLDERS
-      --include-fail-skip   nested input: also analyse folders called *_fail / *_skip
-      --min-q N         minimum average read Q    (default 20)       (cleanreads)   Q of a read = error-probability based
-      --min-len N       minimum read length       (default 1000)     (cleanreads)
-      --model NAME      dorado model: sup (default), hac, fast or a path
-      --keep-intermediate  basecalling: keep simplex calls, demux BAMs and pod5 subsets
-      --include-unclassified  basecalling: also run duplex on the unclassified reads
-      GENOMise:
-      --meta               metagenome mode of Flye (default off)       --flye-threads N  (default: -t if given, else 12)
-      --flye-iterations N  polishing iterations (default 3)            --flye-reads nano-hq (default) | nano-raw | nano-corr
-      --flye-per-file      every file of a folder is assembled on its own instead of all together
-      --exclude-bacteria   remove reads classified as Bacteria before assembling (needs --kraken-db)   --exclude-archaea  also Archaea
-      --kraken-db DIR      kraken2 database (folder with hash.k2d + taxonomy/nodes.dmp)
-      --assemble-organelles   assemble organelles first (sub-folder organelles/), exclude their reads, assemble the rest
-      --organelle-taxon X  NCBI taxon (name or TaxID): download the RefSeq organelle genomes of that taxon as references
-      --ref-mito FILE / --ref-chlo FILE   your own mitochondrial / chloroplast reference (can be combined with --organelle-taxon);
-                           the assembled organelle is compared with it afterwards
-      --organelle-max-refs N   most references downloaded per organelle type (default 20)
-      --busco-lineage NAME BUSCO dataset (e.g. fungi_odb10); without it BUSCO runs --auto-lineage
-      --busco-download-path DIR   where BUSCO keeps its datasets            --reference FILE   reference for QUAST
-      --skip-quast --skip-gfastats --skip-inspector --skip-busco
-      --set KEY=VALUE   override any config setting, e.g. --set FLYE_CLEAN_INPUT=fasta
-      --no-report       do not write the HTML report at the end
-      --force           redo work even if outputs already exist
-      --dry-run         show what would be run, change nothing
-  --option=value is accepted everywhere.     -h, --help
-
-EXAMPLES
-  GENOMiseONT check
-  GENOMiseONT $W_MAIN -i /data/run1/pod5 -o /data/results/run1 --kit SQK-NBD114-24 --busco-lineage fungi_odb10
-  GENOMiseONT $W_MAIN -i /data/project -o /data/results --kit SQK-NBD114-24      (project/ holds many pod5 folders)
-  GENOMiseONT basecalling -i /data/run1/pod5 -o /data/results/run1 --kit SQK-LSK114
-  GENOMiseONT cleanreads  -i /data/run1/duplex_bams -o /data/results/run1 --kit SQK-NBD114-24
-  GENOMiseONT GENOMise -i /data/clean_reads.fastq -o /data/asm --exclude-bacteria --kraken-db /db/kraken --assemble-organelles --organelle-taxon Viridiplantae
-  GENOMiseONT report -o /data/results/run1
-EOF
-}
+# the help texts (--help / -h, per module and per workflow) are in lib/help.sh
+usage() { help_main; }
 
 # canonical, case-insensitive names
 canon() {
@@ -112,7 +26,7 @@ canon() {
     basecalling) echo basecalling;; cleanreads) echo cleanreads;; genomise) echo GENOMise;;
     all|genomiseont|"${W_MAIN,,}") echo "$W_MAIN";;
     "${W_BC,,}") echo "$W_BC";;
-    check|report|workflows|workflow|version|--version|help|-h|--help) echo "${1,,}";;
+    check|report|workflows|workflow|version|--version|help|-h|--help|--help-all|help-all) echo "${1,,}";;
     *) echo "";;
   esac
 }
@@ -136,11 +50,14 @@ CMD="$(canon "$1")"; [ -n "$CMD" ] || { echo "unknown command: $1" >&2; usage; e
 shift
 WF=""
 case "$CMD" in
-  -h|--help|help) usage; exit 0;;
+  -h|--help|help) if [ $# -ge 1 ] && [ -n "$(canon "$1")" ]; then help_topic "$(canon "$1")"; else help_main; fi; exit 0;;
+  --help-all|help-all) help_all; exit 0;;
   version|--version) echo "GENOMiseONT $VERSION"; exit 0;;
-  workflows) printf '%-36s %s
+  workflows) case "${1:-}" in -h|--help) help_topic workflows; exit 0;; esac
+             printf '%-36s %s
 ' "$W_MAIN" "pod5 folder -> duplex BAMs -> clean reads -> GENOMise   (also: all)" "$W_BC" "pod5 folder -> duplex BAMs -> clean reads (stops before GENOMise)"; exit 0;;
-  workflow) [ $# -ge 1 ] || die "usage: GENOMiseONT workflow <name> ...   (names: GENOMiseONT workflows)"
+  workflow) case "${1:-}" in -h|--help) help_topic workflows; exit 0;; esac
+            [ $# -ge 1 ] || die "usage: GENOMiseONT workflow <name> ...   (names: GENOMiseONT workflows)"
             WF="$(canon "$1")"; shift
             [ -n "$(workflow_chain "$WF")" ] || die "unknown workflow (see: GENOMiseONT workflows)"
             CMD=workflow;;
@@ -165,7 +82,7 @@ INPUT="" OUTDIR="" NAME="" CONFIG="" FASTA_DIR="" DRY_RUN=0 NO_REPORT=0
 overrides=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    -i|--input|--pod5|--bam|--fastq|--fasta|--xml|--xml-dir) INPUT="${2:?}"; shift 2;;
+    -i|--input|--pod5|--bam|--fastq|--fasta) INPUT="${2:?}"; shift 2;;
     -o|--outdir)    OUTDIR="${2:?}"; shift 2;;
     -n|--name)      NAME="${2:?}"; shift 2;;
     -c|--config)    CONFIG="${2:?}"; shift 2;;
@@ -185,9 +102,15 @@ while [ $# -gt 0 ]; do
     --flye-iterations) overrides+=("FLYE_ITERATIONS=${2:?}"); shift 2;;
     --flye-reads)   overrides+=("FLYE_READ_TYPE=${2:?}"); shift 2;;
     --flye-per-file) overrides+=("FLYE_PER_FILE=1"); shift;;
-    --exclude-bacteria) overrides+=("EXCLUDE_BACTERIA=1"); shift;;
-    --exclude-archaea)  overrides+=("EXCLUDE_ARCHAEA=1"); shift;;
-    --kraken-db)    overrides+=("KRAKEN_DB=${2:?}"); shift 2;;
+    --contam-fasta) overrides+=("CONTAM_FASTA=${2:?}"); shift 2;;
+    --contam-min-mapq) overrides+=("CONTAM_MIN_MAPQ=${2:?}"); shift 2;;
+    --contam-min-identity) overrides+=("CONTAM_MIN_IDENTITY=${2:?}"); shift 2;;
+    --contam-min-fraction) overrides+=("CONTAM_MIN_FRACTION=${2:?}"); shift 2;;
+    --keep-contam-reads) overrides+=("KEEP_CONTAM_READS=1"); shift;;
+    --contam-taxa)  overrides+=("CONTAM_TAXA=${2:?}"); shift 2;;
+    --taxdump)      overrides+=("CONTAM_TAXDUMP=${2:?}"); shift 2;;
+    --blast-db)     overrides+=("BLAST_DB=${2:?}"); shift 2;;
+    --blast-threads) overrides+=("BLAST_THREADS=${2:?}"); shift 2;;
     --assemble-organelles) overrides+=("ASSEMBLE_ORGANELLES=1"); shift;;
     --organelle-taxon) overrides+=("ORGANELLE_TAXON=${2:?}"); shift 2;;
     --ref-mito)     overrides+=("REF_MITO=${2:?}"); shift 2;;
@@ -205,7 +128,7 @@ while [ $# -gt 0 ]; do
     --no-report)    NO_REPORT=1; shift;;
     --force)        overrides+=("FORCE=1"); shift;;
     --dry-run)      DRY_RUN=1; shift;;
-    -h|--help)      usage; exit 0;;
+    -h|--help)      if [ "$CMD" = workflow ]; then help_topic "$WF"; else help_topic "$CMD"; fi; exit 0;;
     SQK-*|VSK-*|PCB-*|EXP-*|FLO-*) die "unexpected '$1' - a kit name must follow --kit (e.g. --kit $1); the option before it takes no value, or --kit is missing";;
     *) die "unknown option: $1 (see: GENOMiseONT --help)";;
   esac
@@ -242,10 +165,11 @@ case " $CHAIN " in
 esac
 case " $CHAIN " in
   *" GENOMise "*)
-    if [ "$EXCLUDE_BACTERIA" = 1 ] || [ "$EXCLUDE_ARCHAEA" = 1 ]; then
-      [ -n "$KRAKEN_DB" ] || die "--exclude-bacteria / --exclude-archaea need a kraken2 database: --kraken-db /path/to/db (or KRAKEN_DB in the config)"
-      is_dry || [ -d "$KRAKEN_DB" ] || die "kraken2 database not found: $KRAKEN_DB"
-    fi
+    if [ -n "$CONTAM_FASTA" ]; then is_dry || [ -s "$CONTAM_FASTA" ] || die "--contam-fasta file not found or empty: $CONTAM_FASTA"; fi
+    if [ -n "$CONTAM_TAXA" ]; then
+      [ -n "$BLAST_DB" ] || die "--contam-taxa needs the BLAST database (nt) that holds the taxa: --blast-db /path/to/nt (or BLAST_DB in the config)"
+      [ -n "$MEGAN_DIR" ] || die "--contam-taxa needs MEGAN: MEGAN_DIR in the config file (folder that contains tools/blast2rma; ./install.sh installs it)"
+    elif [ -n "$CONTAM_TAXDUMP" ]; then warn "--taxdump is only used together with --contam-taxa - ignored"; fi
     if [ "$ASSEMBLE_ORGANELLES" = 1 ]; then
       [ -n "$ORGANELLE_TAXON$REF_MITO$REF_CHLO" ] || die "--assemble-organelles needs references: --organelle-taxon NAME (downloaded from NCBI), --ref-mito FILE and/or --ref-chlo FILE"
       for _f in "$REF_MITO" "$REF_CHLO"; do [ -z "$_f" ] || [ -s "$_f" ] || die "organelle reference not found: $_f"; done

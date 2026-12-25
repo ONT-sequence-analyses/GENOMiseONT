@@ -10,9 +10,9 @@ python3 "$HERE/mock_bin/mocktool.py" mkpod5 "$T/pod5" >/dev/null 2>&1
 
 echo "-- identity"
 [ "$("$B" version)" = "GENOMiseONT $(cat "$ROOT/VERSION")" ] && ok "version: $("$B" version)" || bad "version string: $("$B" version)"
-[ "$(cat "$ROOT/VERSION")" = 1.0.0 ] && ok "VERSION 1.0.0" || bad "VERSION"
+[ "$(cat "$ROOT/VERSION")" = 1.0.1 ] && ok "VERSION 1.0.1" || bad "VERSION"
 "$B" --help > "$T/help.txt" 2>&1 && ok "--help works" || bad "--help"
-head -1 "$T/help.txt" | grep -q "^GENOMiseONT 1.0.0" && ok "  title line names the package" || bad "help title"
+head -1 "$T/help.txt" | grep -q "^GENOMiseONT 1.0.1" && ok "  title line names the package" || bad "help title"
 [ "$("$B" workflows | wc -l)" = 2 ] && ok "two workflows listed" || bad "workflows"
 "$B" workflows | grep -q "^basecalling-cleanreads-GENOMise" && ok "  ...including basecalling-cleanreads-GENOMise" || bad "workflow name"
 grep -q "ONT-sequence-analyses" "$T/help.txt" && ok "help points to the other packages" || bad "no package link in the help"
@@ -27,7 +27,8 @@ for c in MEGANise TrEase blast meganise basecalling-cleanreads-MEGANise basecall
 done
 
 echo "-- options of the other pipelines are unknown"
-if "$B" GENOMise -i "$T/pod5" -o "$T/x" $C --blast-db x --dry-run >"$T/last.log" 2>&1; then bad "--blast-db x should be refused"; else grep -q "unknown option" "$T/last.log" && ok "--blast-db -> unknown option" || bad "--blast-db x: $(head -2 "$T/last.log")"; fi
+if "$B" GENOMise -i "$T/pod5" -o "$T/x" $C --kraken-db x --dry-run >"$T/last.log" 2>&1; then bad "--kraken-db x should be refused (Kraken2 removed)"; else grep -q "unknown option" "$T/last.log" && ok "--kraken-db -> unknown option (Kraken2 is gone)" || bad "--kraken-db: $(head -2 "$T/last.log")"; fi
+if "$B" GENOMise -i "$T/pod5" -o "$T/x" $C --exclude-bacteria --dry-run >"$T/last.log" 2>&1; then bad "--exclude-bacteria should be refused"; else grep -q "unknown option" "$T/last.log" && ok "--exclude-bacteria -> unknown option" || bad "--exclude-bacteria: $(head -2 "$T/last.log")"; fi
 if "$B" GENOMise -i "$T/pod5" -o "$T/x" $C --tree fastme --dry-run >"$T/last.log" 2>&1; then bad "--tree fastme should be refused"; else grep -q "unknown option" "$T/last.log" && ok "--tree -> unknown option" || bad "--tree fastme: $(head -2 "$T/last.log")"; fi
 if "$B" GENOMise -i "$T/pod5" -o "$T/x" $C --random-percent 10 --dry-run >"$T/last.log" 2>&1; then bad "--random-percent 10 should be refused"; else grep -q "unknown option" "$T/last.log" && ok "--random-percent -> unknown option" || bad "--random-percent 10: $(head -2 "$T/last.log")"; fi
 if "$B" GENOMise -i "$T/pod5" -o "$T/x" $C --mrbayes-ngen 100 --dry-run >"$T/last.log" 2>&1; then bad "--mrbayes-ngen 100 should be refused"; else grep -q "unknown option" "$T/last.log" && ok "--mrbayes-ngen -> unknown option" || bad "--mrbayes-ngen 100: $(head -2 "$T/last.log")"; fi
@@ -44,13 +45,13 @@ grep -q "03_GENOMise" "$T/last.log" && bad "basecalling-cleanreads would run GEN
 if "$B" check TrEase $C >"$T/last.log" 2>&1; then bad "check TrEase should be refused"; else ok "check TrEase refused"; fi
 
 echo "-- files of the package"
-for f in README.md VERSION install.sh uninstall.sh environment.yml config/GENOMiseONT.conf.example bin/GENOMiseONT lib/common.sh lib/GENOMise.sh lib/report.py lib/stats.py lib/basecalling.sh lib/cleanreads.sh; do
+for f in README.md VERSION install.sh uninstall.sh environment.yml config/GENOMiseONT.conf.example bin/GENOMiseONT lib/common.sh lib/GENOMise.sh lib/report.py lib/stats.py lib/basecalling.sh lib/cleanreads.sh lib/blast.sh lib/MEGANise.sh lib/megan_batch.py lib/subset_reads.py; do   # blast.sh, MEGANise.sh, megan_batch.py: GENOMise --contam-taxa
   [ -e "$ROOT/$f" ] && ok "exists: $f" || bad "missing: $f"
 done
-for f in lib/blast.sh lib/MEGANise.sh lib/megan_batch.py lib/TrEase.sh lib/phy_tools.py; do
+for f in lib/TrEase.sh lib/phy_tools.py lib/tree_tools.py lib/draw_tree.py; do
   [ ! -e "$ROOT/$f" ] && ok "not included: $f" || bad "should not be in this package: $f"
 done
-{ grep -rIn "ONTanalyzer" "$ROOT/bin" "$ROOT/lib" "$ROOT/config" "$ROOT/install.sh" "$ROOT/uninstall.sh" "$ROOT/environment.yml" | grep -v "multi-purpose package ONTanalyzer" | grep -q . ; } && bad "leftover ONTanalyzer: $(grep -rIn ONTanalyzer "$ROOT/bin" "$ROOT/lib" "$ROOT/config" "$ROOT/install.sh" "$ROOT/uninstall.sh" "$ROOT/environment.yml" | grep -v 'multi-purpose package ONTanalyzer' | head -3)" || ok "no leftover 'ONTanalyzer' in code and config (the help only names it as the multi-purpose package)"
+{ grep -rIn "ONTanalyzer" "$ROOT/bin" "$ROOT/lib" "$ROOT/config" "$ROOT/install.sh" "$ROOT/uninstall.sh" "$ROOT/environment.yml" | grep -v "multi-purpose package ONTanalyzer" | grep -v "Other analyses (BLAST + MEGAN, trees): ONTanalyzer" | grep -q . ; } && bad "leftover ONTanalyzer: $(grep -rIn ONTanalyzer "$ROOT/bin" "$ROOT/lib" "$ROOT/config" "$ROOT/install.sh" "$ROOT/uninstall.sh" "$ROOT/environment.yml" | grep -v 'multi-purpose package ONTanalyzer' | head -3)" || ok "no leftover 'ONTanalyzer' in code and config (the help only names it as the multi-purpose package)"
 for l in ONTanalyzer MEGANiseONT GENOMiseONT ONTrEase ONT2cleanDuplex; do
   grep -q "https://github.com/ONT-sequence-analyses/$l" "$ROOT/README.md" && ok "README links $l" || bad "README lacks the link to $l"
 done

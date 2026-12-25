@@ -14,10 +14,13 @@
 #PORECHOP_BIN=/opt/GENOMiseONT/tools/Porechop-0.2.4/bin/porechop   # built by install.sh (not from conda)
 #FLYE_BIN=/opt/GENOMiseONT/tools/env/bin/flye
 #MINIMAP2_BIN=/opt/GENOMiseONT/tools/env/bin/minimap2
-#KRAKEN2_BIN=/opt/GENOMiseONT/tools/env/bin/kraken2
 #QUAST_BIN=/opt/GENOMiseONT/tools/env/bin/quast.py
 #GFASTATS_BIN=/opt/GENOMiseONT/tools/env/bin/gfastats
 #INSPECTOR_BIN=/opt/GENOMiseONT/tools/env/bin/inspector.py
+#SEQKIT_BIN=/opt/GENOMiseONT/tools/env/bin/seqkit
+#BLASTN_BIN=/opt/ncbi-blast/bin/blastn            # only for --contam-taxa (install.sh installs them)
+#BLASTDBCMD_BIN=/opt/ncbi-blast/bin/blastdbcmd
+#MEGAN_DIR=/opt/megan                             # only for --contam-taxa: the folder that contains tools/blast2rma
 #BUSCO_ENV_BIN=/opt/GENOMiseONT/tools/env_busco/bin      # BUSCO lives in its own conda environment (written by install.sh) ...
 #BUSCO_BIN=/opt/busco/bin/busco                          # ... or give the executable
 
@@ -25,7 +28,7 @@
 #THREADS=32                       # default: all available cores
 
 # ---------------------------------------------------------------- input folders (nested folders)
-# Every folder at any depth that directly holds the first module's input files (.pod5, BAM/FASTQ, FASTA/FASTQ, *.xml) is analysed on its own;
+# Every folder at any depth that directly holds the first module's input files (.pod5, BAM/FASTQ, FASTA/FASTQ) is analysed on its own;
 # results go to <output>/<path below -i>/ (unit_map.tsv lists them). Folders called *_fail, *_skip, unclassified* and hidden folders are skipped.
 #INCLUDE_FAIL_SKIP=1              # also analyse *_fail / *_skip folders (or --include-fail-skip)
 #FLAT=1                           # cleanreads onwards: ONE run, one sample per sub-folder, as before (or --flat); not for basecalling
@@ -59,11 +62,18 @@ FLYE_READ_TYPE=nano-hq            # nano-hq (duplex / Q20+ reads) | nano-raw | n
 FLYE_CLEAN_INPUT=fastq            # what the assembly reads after cleanreads: fastq or fasta (both hold all clean reads)
 #FLYE_PER_FILE=1                  # every file of a folder is assembled on its own instead of all files together
 #FLYE_EXTRA=""                    # any extra flye options
-# -- remove Bacteria / Archaea reads before the assembly (Kraken2)
-#EXCLUDE_BACTERIA=1               # or --exclude-bacteria      (needs KRAKEN_DB)
-#EXCLUDE_ARCHAEA=1                # or --exclude-archaea
-#KRAKEN_DB=/path/to/kraken2_db    # a Kraken2 database folder (with hash.k2d and nodes.dmp, in taxonomy/ or in the folder itself); or --kraken-db
-#KRAKEN_EXTRA=""
+# -- remove contaminant reads before the assembly: two ways (can be combined; they run before everything else)
+# (1) your own contaminant genomes (FASTA): minimap2 -x map-ont, then seqkit removes the reads. Needs minimap2 and seqkit.
+#CONTAM_FASTA=/path/contaminants.fasta     # or --contam-fasta
+#CONTAM_MIN_MAPQ=20               # a hit counts when its mapping quality is >= this               (--contam-min-mapq)
+#CONTAM_MIN_IDENTITY=0.85         # ... and matches / alignment length >= this; 0 = no identity filter, minimap2 then runs without -c (faster)
+#CONTAM_MIN_FRACTION=0.5          # a read is removed when the hits cover >= this fraction of it   (--contam-min-fraction)
+#KEEP_CONTAM_READS=1              # also save the removed reads in <sample>/contamination/        (--keep-contam-reads)
+# (2) contaminant taxa: blastn of EVERY read against BLAST_DB (slow), MEGAN assignment; reads assigned to the taxa or below are removed.
+#     Needs BLAST_DB (nt), MEGAN_DIR and the NCBI taxonomy (online, or CONTAM_TAXDUMP). Names or TaxIDs, separated by commas.
+#CONTAM_TAXA="Bacteria,Homo sapiens,9606"  # or --contam-taxa
+#CONTAM_TAXDUMP=/path/taxdump              # unpacked taxdump.tar.gz (nodes.dmp, names.dmp): no internet needed; or --taxdump
+#                                          # https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/taxdump.tar.gz
 # -- assemble mitochondria and plastids first (organelles/ sub-folder), remove their reads, then assemble the rest
 #ASSEMBLE_ORGANELLES=1            # or --assemble-organelles; needs ORGANELLE_TAXON and/or REF_MITO / REF_CHLO (they can be combined)
 #ORGANELLE_TAXON="Zea mays"       # NCBI RefSeq organelle genomes of this taxon (name or TaxID) are downloaded (a higher rank is used when it has none)

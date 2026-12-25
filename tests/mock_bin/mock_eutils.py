@@ -10,7 +10,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 LIN = {"111": ("Mockus plantus", "species", [("1", "root", "no rank"), ("50", "Mockphyta", "phylum"), ("100", "Mockaceae", "family"), ("110", "Mockus", "genus")]),
        "110": ("Mockus", "genus", [("1", "root", "no rank"), ("50", "Mockphyta", "phylum"), ("100", "Mockaceae", "family")]),
-       "999": ("Nothingus", "species", [("1", "root", "no rank"), ("50", "Emptyphyta", "phylum")])}
+       "999": ("Nothingus", "species", [("1", "root", "no rank"), ("50", "Emptyphyta", "phylum")]),
+       "2": ("Bacteria", "superkingdom", [("131567", "cellular organisms", "cellular organisms")]),
+       "562": ("Escherichia coli", "species", [("131567", "cellular organisms", "cellular organisms"), ("2", "Bacteria", "superkingdom")]),
+       "2173": ("Methanobrevibacter smithii", "species", [("131567", "cellular organisms", "cellular organisms"), ("2157", "Archaea", "superkingdom")]),
+       "9606": ("Homo sapiens", "species", [("131567", "cellular organisms", "cellular organisms"), ("2759", "Eukaryota", "superkingdom")]),
+       "3702": ("Arabidopsis thaliana", "species", [("131567", "cellular organisms", "cellular organisms"), ("2759", "Eukaryota", "superkingdom")]),
+       "131567": ("cellular organisms", "no rank", [])}
 NAMES = {v[0]: k for k, v in LIN.items()}
 MITO = {"111": ["1001", "1002"]}
 CHLO = {"110": ["2001"]}
@@ -26,9 +32,13 @@ class H(BaseHTTPRequestHandler):
             tid = NAMES.get(q.get("term", ""))
             body = "<eSearchResult><IdList>" + (f"<Id>{tid}</Id>" if tid else "") + "</IdList></eSearchResult>"
         elif tool == "efetch" and db == "taxonomy":
-            nm, rk, lin = LIN[q["id"]]
-            body = f"<TaxaSet><Taxon><TaxId>{q['id']}</TaxId><ScientificName>{nm}</ScientificName><Rank>{rk}</Rank><LineageEx>" + "".join(
-                f"<Taxon><TaxId>{a}</TaxId><ScientificName>{b}</ScientificName><Rank>{c}</Rank></Taxon>" for a, b, c in lin) + "</LineageEx></Taxon></TaxaSet>"
+            body = "<TaxaSet>"
+            for tid in q["id"].split(","):                  # one or many ids (comma separated)
+                if tid not in LIN: continue
+                nm, rk, lin = LIN[tid]
+                body += f"<Taxon><TaxId>{tid}</TaxId><ScientificName>{nm}</ScientificName><Rank>{rk}</Rank><LineageEx>" + "".join(
+                    f"<Taxon><TaxId>{a}</TaxId><ScientificName>{b}</ScientificName><Rank>{c}</Rank></Taxon>" for a, b, c in lin) + "</LineageEx></Taxon>"
+            body += "</TaxaSet>"
         elif tool == "esearch" and db == "nuccore":
             term = q.get("term", ""); import re
             tid = re.search(r"txid(\d+)", term).group(1)

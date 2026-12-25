@@ -20,9 +20,9 @@ fail=0; ck() { if eval "$2"; then echo "  ok    $1"; else echo "  FAIL  $1"; fai
 rm -rf "$T/b"; cp -r "$SRC" "$T/b"; rm -rf "$T/b/tools" "$T/b/config/GENOMiseONT.conf"
 # shared install folder with a foreign file in it
 mkdir -p "$T/shared/mytool"; echo keep > "$T/shared/mytool/f"
-( cd "$T/b" && PATH="$T/bin:/usr/bin:/bin" ./install.sh --prefix "$T/shared" --env-name ont_test --dorado-path "$T/own/dorado" --porechop-path "$T/own/porechop" --skip-tool samtools --skip-tool nanofilt --skip-tool pod5 --skip-tool blast --skip-tool megan --skip-tool flye --skip-tool mafft --skip-tool fastme --skip-tool cdhit --skip-tool minimap2 --skip-tool raxmlng --skip-tool mrbayes --skip-tool kraken2 --skip-tool quast --skip-tool gfastats --skip-tool inspector --link-bin "$T/linkdir" >/dev/null 2>&1 )
+( cd "$T/b" && PATH="$T/bin:/usr/bin:/bin" ./install.sh --prefix "$T/shared" --env-name ont_test --dorado-path "$T/own/dorado" --porechop-path "$T/own/porechop" --skip-tool samtools --skip-tool nanofilt --skip-tool pod5 --skip-tool blast --skip-tool megan --skip-tool flye --skip-tool mafft --skip-tool fastme --skip-tool cdhit --skip-tool minimap2 --skip-tool raxmlng --skip-tool mrbayes --skip-tool seqkit --skip-tool quast --skip-tool gfastats --skip-tool inspector --link-bin "$T/linkdir" >/dev/null 2>&1 )
 mkdir -p "$T/shared/dorado-9.9-linux-x64/bin" "$T/shared/Porechop-0.2.4" "$T/shared/samtools-1.21" "$T/shared/ncbi-blast-2.16.0+/bin" "$T/shared/megan/tools" \
-         "$T/shared/env_busco/bin" "$T/shared/minimap2-2.28" "$T/shared/raxml-ng-1.2.2" "$T/shared/mrbayes-3.2.7a" "$T/shared/kraken2-2.1.3" "$T/shared/Flye-2.9.5" "$T/shared/mafft-7.525"
+         "$T/shared/env_busco/bin" "$T/shared/minimap2-2.28" "$T/shared/raxml-ng-1.2.2" "$T/shared/mrbayes-3.2.7a" "$T/shared/Flye-2.9.5" "$T/shared/mafft-7.525"
 echo keepdb > "$T/shared/mytool/db"; : > "$T/shared/build_samtools.log"; : > "$T/shared/build_mrbayes.log"; : > "$T/shared/environment.busco.generated.yml"
 ck "record file written (both named environments, the link)" 'R=$T/shared/.GENOMiseONT_install; grep -qx "env_name=ont_test" $R && grep -qx "env_name=ont_test_busco" $R && grep -q "^link_bin=$T/linkdir/GENOMiseONT" $R'
 ck "link made, config written" '[ -L $T/linkdir/GENOMiseONT ] && [ -f $T/b/config/GENOMiseONT.conf ]'
@@ -33,7 +33,7 @@ ck "non-interactive without --yes removes nothing" '[ -d $T/shared/dorado-9.9-li
 : > "$T/calls.log"
 ( cd "$T/b" && PATH="$T/bin:/usr/bin:/bin" ./uninstall.sh --prefix "$T/shared" --yes > "$T/un.txt" 2>&1 ); echo "rc=$?" >> "$T/un.txt"
 ck "rc 0" 'grep -q "rc=0" $T/un.txt'
-ck "installer folders removed" 'for d in dorado-9.9-linux-x64 Porechop-0.2.4 samtools-1.21 "ncbi-blast-2.16.0+" megan env_busco minimap2-2.28 raxml-ng-1.2.2 mrbayes-3.2.7a kraken2-2.1.3 Flye-2.9.5 mafft-7.525 build_samtools.log build_mrbayes.log environment.busco.generated.yml .GENOMiseONT_install; do [ ! -e "$T/shared/$d" ] || { echo "still there: $d"; exit 1; }; done'
+ck "installer folders removed" 'for d in dorado-9.9-linux-x64 Porechop-0.2.4 samtools-1.21 "ncbi-blast-2.16.0+" megan env_busco minimap2-2.28 raxml-ng-1.2.2 mrbayes-3.2.7a Flye-2.9.5 mafft-7.525 build_samtools.log build_mrbayes.log environment.busco.generated.yml .GENOMiseONT_install; do [ ! -e "$T/shared/$d" ] || { echo "still there: $d"; exit 1; }; done'
 ck "foreign file in the shared folder untouched" '[ -f $T/shared/mytool/f ] && [ -f $T/shared/mytool/db ]'
 ck "both named envs removed" 'grep -q "env remove -n ont_test -y" $T/calls.log && grep -q "env remove -n ont_test_busco -y" $T/calls.log'
 ck "link and config removed" '[ ! -e $T/linkdir/GENOMiseONT ] && [ ! -e $T/b/config/GENOMiseONT.conf ]'

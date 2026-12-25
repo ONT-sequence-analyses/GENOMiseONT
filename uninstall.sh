@@ -3,14 +3,14 @@
 #
 # REMOVES   everything install.sh created in the install folder (default: tools/):
 #             env/ (conda env), env_busco/ (BUSCO's conda env), miniforge3/ (private Miniforge), pyenv/, dorado-*/, Porechop-*/,
-#             samtools-*/, ncbi-blast-*/, and the programs that were downloaded/built there when conda could not provide them
-#             (Flye-*, mafft-*, fastme-*, cd-hit-*, minimap2-*, raxml-ng-*, mrbayes-*, kraken2-*), downloaded archives, build logs,
+#             samtools-*/, ncbi-blast-*/, megan/, and the programs that were downloaded/built there when conda could not provide them
+#             (Flye-*, mafft-*, fastme-*, cd-hit-*, minimap2-*, raxml-ng-*, mrbayes-*), downloaded archives, build logs,
 #             environment.generated.yml, environment.busco.generated.yml
 #           the NAMED conda environments, if you installed with --env-name NAME (NAME and NAME_busco)
 #           the 'GENOMiseONT' link made by --link-bin (only if it really points to this package)
 #           config/GENOMiseONT.conf   (use --keep-config to keep your settings)
 # KEEPS     a BLAST database downloaded with --with-nt DIR (it is huge: delete that folder yourself if you want it gone),
-#           Kraken2 databases and BUSCO datasets (they are never installed here), programs you pointed to with --<tool>-path,
+#           BUSCO datasets (they are never installed here), programs you pointed to with --<tool>-path,
 #           your results (including downloaded organelle references inside them), and this package folder itself
 #           (delete it yourself with `rm -rf <this folder>` as the last step)
 set -uo pipefail
@@ -61,7 +61,7 @@ ITEMS=()
 shopt -s nullglob
 for x in "$PREFIX"/env "$PREFIX"/env_busco "$PREFIX"/miniforge3 "$PREFIX"/miniforge.sh "$PREFIX"/pyenv "$PREFIX"/dorado-* "$PREFIX"/Porechop-* \
          "$PREFIX"/samtools-* "$PREFIX"/ncbi-blast-* "$PREFIX"/megan "$PREFIX"/MEGAN_Community_unix_*.sh \
-         "$PREFIX"/Flye-* "$PREFIX"/mafft-* "$PREFIX"/fastme-* "$PREFIX"/cd-hit-* "$PREFIX"/minimap2-* "$PREFIX"/raxml-ng-* "$PREFIX"/mrbayes-* "$PREFIX"/kraken2-* \
+         "$PREFIX"/Flye-* "$PREFIX"/mafft-* "$PREFIX"/fastme-* "$PREFIX"/cd-hit-* "$PREFIX"/minimap2-* "$PREFIX"/raxml-ng-* "$PREFIX"/mrbayes-* \
          "$PREFIX"/build_*.log "$PREFIX"/environment.generated.yml "$PREFIX"/environment.busco.generated.yml "$REC"; do
   [ -e "$x" ] && ITEMS+=("$x")
 done
@@ -90,7 +90,7 @@ for e in "${ENV_NAMES[@]+"${ENV_NAMES[@]}"}"; do echo "  conda env  $e  (conda e
 [ -n "$LINK" ] && [ "$LINK_OK" = 0 ] && echo "  (the link $LINK is missing or does not point to this package - left alone)"
 [ "$n" -gt 0 ] || { echo "  nothing to remove."; exit 0; }
 echo
-echo "Not touched: programs you gave with --<tool>-path, a BLAST database from --with-nt, Kraken2 databases, BUSCO datasets, your result folders, this package folder."
+echo "Not touched: programs you gave with --<tool>-path, a BLAST database from --with-nt, BUSCO datasets, your result folders, this package folder."
 
 [ "$DRY" = 0 ] || { echo; echo "(dry run - nothing was removed)"; exit 0; }
 if [ "$YES" = 0 ]; then

@@ -2,7 +2,7 @@
 
 Nanopore **pod5 → duplex reads → clean reads → genome assembly**, with assembly quality reports — three modules (`basecalling`, `cleanreads`, `GENOMise`). Each module runs on its own, or all three are chained in one command. Nested input folders are analysed folder by folder; a read-statistics table and an HTML report are written for every run.
 
-Repository: <https://github.com/ONT-sequence-analyses/GENOMiseONT> · **Version 1.0.0**
+Repository: <https://github.com/ONT-sequence-analyses/GENOMiseONT> · **Version 1.0.1** — GENOMise can remove contaminant reads by a contaminant FASTA (minimap2) or by taxa (BLAST + MEGAN), see "GENOMise"
 
 ```bash
 git clone https://github.com/ONT-sequence-analyses/GENOMiseONT.git && cd GENOMiseONT
@@ -11,11 +11,24 @@ GENOMiseONT basecalling-cleanreads-GENOMise -i /path/to/pod5 -o /path/to/results
 ./uninstall.sh                                                    # removes it all again
 ```
 
-## Which package do you need? GENOMiseONT and its sister packages
+## Help
+```bash
+GENOMiseONT --help                              # the whole program: modules, workflows, options every part understands
+GENOMiseONT basecalling --help                  # one module: only the options of basecalling (+ the general ones)
+GENOMiseONT cleanreads --help                   # modules: basecalling | cleanreads | GENOMise
+GENOMiseONT GENOMise --help                     # all options of the assembly part, incl. contaminant removal
+GENOMiseONT basecalling-cleanreads --help       # a workflow: one section per module of the chain
+GENOMiseONT --help-all                          # every page, one after the other
+```
+`-h` works in place of `--help`; the aliases `--pod5`, `--bam`, `--fastq`, `--fasta` (for `-i`) and `--kit-name` (for `--kit`) are accepted but no longer listed on the pages; `GENOMiseONT check --help`, `report --help` and `workflows --help` describe the other commands.
 
-**GENOMiseONT is a stand-alone package for one analysis: genome assembly (Flye) with optional removal of bacterial reads, organelle assembly first, and QUAST / gfastats / Inspector / BUSCO.** It is the same pipeline as the ONTanalyzer workflow `basecalling-cleanreads-GENOMise` — same code, same options, same results — but it installs only the programs this analysis needs.
+**Manual with tutorials:** [`docs/GENOMiseONT_Manual.md`](docs/GENOMiseONT_Manual.md) — step-by-step tutorials for every analysis (whole pipeline, nested folders, assembly from existing reads, contaminant removal by FASTA or by taxon, organelles first, quality control, config and resume), a reference of all settings.
 
-| package | = GENOMiseONT workflow | what it does | repository |
+
+**GENOMiseONT is a stand-alone package for one analysis: genome assembly (Flye) with optional removal of contaminant reads (your contaminant FASTA, or taxa via BLAST + MEGAN), organelle assembly first, and QUAST / gfastats / Inspector / BUSCO.** It is the same pipeline as the ONTanalyzer workflow `basecalling-cleanreads-GENOMise` — same code, same options, same results — but it installs only the programs this analysis needs.
+
+
+| package | = ONTanalyzer workflow | what it does | repository |
 |---|---|---|---|
 | **GENOMiseONT** (this package) | `basecalling-cleanreads-GENOMise` | pod5 → clean reads → genome assembly + QUAST / gfastats / Inspector / BUSCO | <https://github.com/ONT-sequence-analyses/GENOMiseONT> |
 
@@ -27,9 +40,11 @@ GENOMiseONT basecalling-cleanreads-GENOMise -i /path/to/pod5 -o /path/to/results
 | **samtools** ≥ 1.17 | basecalling, cleanreads | conda; else built from source (`tools/samtools-…/`) | `--samtools-path FILE` · `SAMTOOLS_BIN` |
 | **Porechop** 0.2.4 — `porechop` | cleanreads | GitHub source, built → `tools/Porechop-…/` | `--porechop-path FILE` · `PORECHOP_BIN` |
 | **NanoFilt** | cleanreads | conda; else pip | `--nanofilt-path FILE` · `NANOFILT_BIN` |
+| **BLAST+** (2.16.0) — `blastn`, `blastdbcmd` | GENOMise (`--contam-taxa`) | conda; else NCBI binaries (`tools/ncbi-blast-…/`) | `--blast-path FILE|DIR` · `BLASTN_BIN`, `BLASTDBCMD_BIN` |
+| **MEGAN** Community Edition (6.25.10) — `tools/blast2rma`, `tools/rma2info` | GENOMise (`--contam-taxa`) | the official MEGAN installer, run unattended → `tools/megan/` | `--megan-dir DIR` · `MEGAN_DIR` |
 | **Flye** ≥ 2.9 | GENOMise | conda; else GitHub source, built (`tools/Flye-…/`) | `--flye-path FILE` · `FLYE_BIN` |
-| **minimap2** | GENOMise (`--assemble-organelles`) | conda; else release binary (`tools/minimap2-…/`) | `--minimap2-path FILE` · `MINIMAP2_BIN` |
-| **Kraken2** | GENOMise (`--exclude-bacteria` / `--exclude-archaea`) | conda; else source build. **A Kraken2 database is not installed**: `--kraken-db DIR` | `--kraken2-path FILE` · `KRAKEN2_BIN` |
+| **minimap2** | GENOMise (`--assemble-organelles`, `--contam-fasta`) | conda; else release binary (`tools/minimap2-…/`) | `--minimap2-path FILE` · `MINIMAP2_BIN` |
+| **seqkit** | GENOMise (`--contam-fasta`) | conda | `--seqkit-path FILE` · `SEQKIT_BIN` |
 | **QUAST** — `quast.py` | GENOMise | conda; else pip | `--quast-path FILE` · `QUAST_BIN` |
 | **gfastats** | GENOMise | conda | `--gfastats-path FILE` · `GFASTATS_BIN` |
 | **Inspector** — `inspector.py` | GENOMise (on by default, `--skip-inspector`) | conda (bioconda) | `--inspector-path FILE` · `INSPECTOR_BIN` |
@@ -40,25 +55,18 @@ GENOMiseONT basecalling-cleanreads-GENOMise -i /path/to/pod5 -o /path/to/results
 
 For every program the rule is the same: a path you give (`--<tool>-path`, or `<TOOL>_BIN=` in the config) is used and nothing is installed for it; otherwise `install.sh` installs it and writes the path it used into `config/GENOMiseONT.conf`. A path in the config always beats the same program found in `PATH`. `GENOMiseONT check` lists what is found and where. NCBI RefSeq organelle genomes (`--organelle-taxon`) are fetched from NCBI Entrez at run time (internet needed for that step only).
 
+**BLAST+ and MEGAN are only used by `GENOMise --contam-taxa`** (`--contam-fasta` needs only minimap2 and seqkit). If you never use `--contam-taxa`, leave them out: `./install.sh --skip-tool blast --skip-megan`. The BLAST **database** is not installed unless you ask for it: `--with-nt DIR` downloads NCBI nt (very large, > 300 GB), otherwise give your own with `--blast-db` / `BLAST_DB`.
+
 ## Modules
 
 | module | input → output | what it does |
 |---|---|---|
 | `basecalling` | pod5 folder (nested folders ok) → `01_basecalling/duplex/*.duplex.bam`, `counts/duplex_counts.tsv` | **Multiplexing kit:** `dorado basecaller --kit-name` → `dorado demux --no-classify` → per barcode: read IDs → `pod5 subset` → `dorado duplex`. **Other kits:** `dorado duplex` on the whole run. Then a table of how many duplex reads were made. Simplex calls, demux BAMs and pod5 subsets are deleted at the end (`--keep-intermediate` keeps them). |
 | `cleanreads` | duplex BAM/FASTQ → `02_cleanreads/` | remove simplex reads that contributed to duplex reads (`dx:i:-1`) → trim adapters/barcodes (multiplexed: `dorado demux --kit-name` again per barcode; otherwise `dorado trim --sequencing-kit --no-trim-primers`; primers are never trimmed) → porechop → min. average Q (`--min-q`, 20) → min. length (`--min-len`, 1000) → GC → rename reads → FASTQ + FASTA + a table of reads, bases, mean length, N50 and mean/median Q left after each step |
-| `GENOMise` | FASTA/FASTQ → `<sample>/assembly.fasta` | optional removal of Bacteria/Archaea reads (Kraken2) → optional **organelle assembly first** → **Flye** with 3 polishing iterations → **QUAST, gfastats, Inspector, BUSCO** (see below) |
-
-## Workflows
-
-| workflow | starts from | |
-|---|---|---|
-| `basecalling-cleanreads-GENOMise` (also `all`, or the package name `genomiseont`) | pod5 folder — one assembly per barcode | the whole pipeline |
-| `basecalling-cleanreads` | pod5 folder — stops after the clean reads | = **ONT2cleanDuplex** |
-
-Other chains: run the modules one after the other with the same `-o` (a module without `-i` reads the previous module's output). `GENOMiseONT <workflow> -i INPUT -o OUTDIR ...` — `-i` is the input of the **first** module. `GENOMiseONT workflows` lists them; `GENOMiseONT check [module|workflow]` verifies the tools.
+| `GENOMise` | FASTA/FASTQ → `<sample>/assembly.fasta` | optional removal of **contaminant reads** (`--contam-fasta`, `--contam-taxa`) → optional **organelle assembly first** → **Flye** with 3 polishing iterations → **QUAST, gfastats, Inspector, BUSCO** (see below) |
 
 ## Nested input folders (`--flat`, `--pool`)
-A **unit** is any folder, at any depth, that directly holds the input files of the first module (`.pod5`; BAM/FASTQ; FASTA/FASTQ; `*.xml`).
+A **unit** is any folder, at any depth, that directly holds the input files of the first module (`.pod5`; BAM/FASTQ; FASTA/FASTQ).
 
 * **Every unit is analysed on its own** and its results go to `OUTDIR/<path below -i>/` — so `-i project` with `project/run1/pod5` and `project/run2/sub/pod5` gives `OUTDIR/run1/…` and `OUTDIR/run2/sub/…`. Every result folder holds `input_path.txt` (where the data came from); `OUTDIR/unit_map.tsv` lists result folder, input folder, number of input files, run name and status; `combined_read_statistics.tsv` and `combined_report.html` cover all units. A `barcodeNN` folder is one sample.
 * Folders called `*_fail`, `*_skip`, hidden folders (and `unclassified*` for reads) are skipped; `--include-fail-skip` includes `*_fail` / `*_skip`.
@@ -70,7 +78,7 @@ A **unit** is any folder, at any depth, that directly holds the input files of t
 ## Read statistics (error-probability quality)
 The quality of a read is the **error-probability based** one: `Q = −10·log10( mean( 10^(−q/10) ) )` over the bases of the read; an arithmetic mean of Phred values is never used (a read with Q10 and Q20 bases is Q 12.6, not 15). The mean Q of a set of reads is calculated the same way over the reads (so poor reads weigh in, as they should). `cleanreads` filters with NanoFilt, whose `-q` check is also error-probability based — `GENOMiseONT check cleanreads` verifies this on your installed NanoFilt with a two-read test.
 
-For every unit a **read-statistics funnel** is written (`read_statistics.tsv`): reads, bases, mean read length, N50, mean and median read Q after every step of every module that ran (all reads of the barcode → duplex reads → cleanreads steps → reads sent to BLAST → reads with a BLAST hit → reads assigned to a taxon; GENOMise: input → after Bacteria/Archaea removal → after organelle removal → reads used for the assembly). Nested runs add `combined_read_statistics.tsv`.
+For every unit a **read-statistics funnel** is written (`read_statistics.tsv`): reads, bases, mean read length, N50, mean and median read Q after every step of every module that ran (all reads of the barcode → duplex reads → cleanreads steps → reads sent to BLAST → reads with a BLAST hit → reads assigned to a taxon; GENOMise: input → after removal of contaminant reads (FASTA, taxa) → after organelle removal → reads used for the assembly). Nested runs add `combined_read_statistics.tsv`.
 
 ## Report
 At the end of every run (and with `GENOMiseONT report -o OUTDIR` for a finished one; `--no-report` switches it off) a **detailed report** is written: `GENOMiseONT_report.html` (one self-contained file with the plots embedded) plus `report_tables/*.tsv` and `report_plots/*.png`. Sections depend on the modules that ran:
@@ -85,19 +93,22 @@ At the end of every run (and with `GENOMiseONT report -o OUTDIR` for a finished 
 
 Nested runs get one report per unit plus `combined_report.html` with links.
 
-## GENOMise
-`GENOMiseONT GENOMise -i reads.fastq -o OUT [options]` (input: one FASTA/FASTQ file, or a folder; see "Nested input folders"). Per sample, in `OUT/<sample>/` (inside a workflow in `OUTDIR/03_GENOMise/<sample>/`):
 
 | file | content |
 |---|---|
 | `assembly.fasta`, `assembly_info.txt`, `flye.log` | the Flye assembly (3 polishing iterations; `--meta` for metagenomes, off by default; read type `nano-hq`, `--flye-reads nano-raw` for older data; threads `--flye-threads`, else `-t`, else 12) |
 | `reads_used_for_assembly.<ext>.gz`, `read_flow.tsv` | the reads that really went into Flye, and how many reads/bases/N50/Q were left after each removal step |
-| `kraken/` | with `--exclude-bacteria` / `--exclude-archaea` |
+| `contamination/` | with `--contam-fasta` (`hits.paf`, `contaminant_read_ids.txt`, `contaminant_summary.tsv`) and `--contam-taxa` (`taxa/`: BLAST XML, MEGAN `.rma6`, `read_to_taxon.tsv`, `contaminant_read_ids.txt`, `contaminant_taxa.tsv`) |
 | `organelles/` | with `--assemble-organelles` |
 | `qc/` | QUAST, gfastats, Inspector, BUSCO and `qc_summary.tsv` |
-| `OUT/GENOMise_summary.tsv` | per sample: status, reads in / removed (Bacteria+Archaea, organelles) / used, contigs, total length, largest contig, N50, circular contigs, mitochondrial and chloroplast contigs |
+| `OUT/GENOMise_summary.tsv` | per sample: status, reads in / removed (contaminant FASTA, contaminant taxa, organelles) / used, contigs, total length, largest contig, N50, circular contigs, mitochondrial and chloroplast contigs |
 
-* **Remove Bacteria / Archaea reads:** `--exclude-bacteria` (and/or `--exclude-archaea`) with `--kraken-db DIR`. Reads are classified with Kraken2; every read classified at or below the Bacteria (taxid 2) / Archaea (2157) node — read from the database's own `taxonomy/nodes.dmp` — is removed before anything is assembled. Unclassified reads stay. The two options are independent.
+* **Removing contaminant reads** (two ways, they can be combined; both run before everything else, in this order: contaminant FASTA, contaminant taxa, organelles). Every step is a row in `read_flow.tsv` and a column in `GENOMise_summary.tsv`.
+
+  **(1) You give the contaminant genomes: `--contam-fasta contaminants.fasta`** (minimap2 + seqkit). Per run the FASTA is indexed once (`minimap2 -x map-ont -d contaminants.mmi`), then every sample is mapped (`minimap2 -x map-ont -t N --secondary=no -c contaminants.mmi reads > hits.paf`). A read is removed when its hits with **mapping quality ≥ 20** and **identity ≥ 0.85** (matches / alignment length) cover **≥ 50 % of the read** (hits on different contaminant sequences add up, overlaps are not merged); `seqkit grep -v -f contaminant_read_ids.txt` then writes the other reads. Thresholds: `--contam-min-mapq N`, `--contam-min-identity F` (0 = no identity filter, then minimap2 runs without `-c`, which is faster), `--contam-min-fraction F`; `--keep-contam-reads` also saves the removed reads. Identity needs base-level alignment, so `-c` is added (without it PAF columns 10/11 are only anchor counts). Needs minimap2 and seqkit.
+
+  **(2) You give contaminant taxa: `--contam-taxa "Bacteria,Homo sapiens,9606"`** (BLAST + MEGAN). All reads of the sample are searched with blastn against `--blast-db` (`BLAST_EVALUE`, `BLAST_MAX_TARGET_SEQS`, `BLAST_THREADS`, `BLAST_EXTRA` apply; **every** read is searched), imported into MEGAN (`blast2rma`, long-read LCA), the read → taxon assignment is exported (`rma2info -r2c Taxonomy`), and reads **assigned to one of your taxa or to anything below it** are removed. Reads that MEGAN assigns higher up (e.g. "cellular organisms") or not at all (no hit, not assigned, low complexity) stay. Taxa are names or TaxIDs, separated by commas. The taxonomy is asked from NCBI over the internet (E-utilities) unless you give `--taxdump DIR` (unpacked `taxdump.tar.gz` with `nodes.dmp`, `names.dmp`; <https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/taxdump.tar.gz>). Needs `--blast-db`, `MEGAN_DIR`, blastn, blastdbcmd. **This is slow on a large data set (a BLAST search of all reads against NT)**; for a few known contaminant genomes `--contam-fasta` is much faster. The BLAST database must contain the taxa you want to remove, and MEGAN decides by the best hits — it is not a BLAST restricted to the given taxa.
+
 * **Organelles first (`--assemble-organelles`):** (1) reads that align (≥ 50 % of the read, ≥ 1 kb; `ORGANELLE_BAIT_*`) to the organelle references are picked with minimap2; (2) they are assembled with `flye --meta`; (3) contigs are classified as mitochondrial or plastid, their circularity is reported, and `organelles/mitochondrion.fasta`, `chloroplast.fasta` and `organelle_summary.tsv` are written; (4) every read that aligns to the assembled organelles with **≥ 90 % of its length at ≥ 90 % identity** is taken out of the data set — reads that match only partly (nuclear copies of organelle DNA: NUMTs/NUPTs) stay; (5) the main Flye assembly uses the remaining reads. The references: **`--organelle-taxon NAME|TaxID`** downloads the complete **RefSeq** mitochondrial and plastid genomes of that taxon from NCBI (if the taxon has none, the next higher rank up to phylum is used, and the log and `references_used.tsv` say which one; at most `--organelle-max-refs`, default 20 per type; kept in `--organelle-cache`, default `OUT/organelle_references`, and reused on later runs), **`--ref-mito FILE`** and **`--ref-chlo FILE`** are your own. All three can be combined. When you give `--ref-mito` / `--ref-chlo`, the assembled organelle is **compared with that reference** afterwards (QUAST in reference mode, a minimap2 alignment summary and a dot plot in `organelles/`).
 * **Assembly quality:** QUAST (`--reference FILE` adds a reference), gfastats, **Inspector** (reference-free long-read assembly evaluation; on by default, `--skip-inspector`), `--skip-quast`, `--skip-gfastats`. **BUSCO:** `--busco-lineage fungi_odb10` (any dataset name), otherwise BUSCO's `--auto-lineage`; `--busco-download-path DIR` keeps its datasets; `--skip-busco`. A failing QC tool (e.g. BUSCO without internet) is a warning, not a failed assembly. Merqury is not included.
 
@@ -105,27 +116,11 @@ Nested runs get one report per unit plus `combined_report.html` with links.
 
 GENOMiseONT installs programs, **not** databases (they are very large). You download them once, and then tell GENOMiseONT the path — either with an option on every run or once in `config/GENOMiseONT.conf` (a copy of `config/GENOMiseONT.conf.example`). `GENOMiseONT check` tells you whether the databases are found and usable.
 
-### Kraken2 database (only for `GENOMise --exclude-bacteria` / `--exclude-archaea`)
-
-* **Where from:** ready-made indexes (standard, PlusPF, 8/16 GB "capped" versions, core_nt, …) are listed with their sizes and download links at **<https://benlangmead.github.io/aws-indexes/k2>** (Langmead lab, Johns Hopkins; the Kraken2 site <https://ccb.jhu.edu/software/kraken2/downloads.shtml> points there). Pick one that fits your memory: Kraken2 loads the whole index into RAM, so the "8 GB" or "16 GB" capped indexes are the choice for a laptop. For finding bacterial and archaeal reads in eukaryotic data, the **Standard** index (RefSeq archaea, bacteria, viral, plasmid, human, UniVec_Core) is enough.
-* **Download and unpack** into a folder of your own — the *folder itself* is the database:
-  ```bash
-  mkdir -p /data/kraken2/k2_standard_16gb && cd /data/kraken2/k2_standard_16gb
-  wget https://genome-idx.s3.amazonaws.com/kraken/k2_standard_16gb_<DATE>.tar.gz       # the exact name is on the index page
-  tar -xzf k2_standard_16gb_<DATE>.tar.gz                                            # gives hash.k2d, opts.k2d, taxo.k2d, ... directly in this folder
-  ```
-  Alternatively, build your own: `kraken2-build --standard --db /data/kraken2/mydb` (large download and build time).
-* **What GENOMiseONT needs in that folder:** `hash.k2d` **and** the taxonomy file `nodes.dmp` (it uses it to find *everything below* Bacteria / Archaea, not only the species Kraken2 reports). `nodes.dmp` may sit in the folder itself or in a sub-folder `taxonomy/` — both are accepted. Indexes built with `kraken2-build` have `taxonomy/nodes.dmp`; the Langmead archives published since September 2024 also include `names.dmp` and `nodes.dmp`. If your index lacks it, add it:
-  ```bash
-  kraken2-build --download-taxonomy --db /data/kraken2/k2_standard_16gb        # puts taxonomy/nodes.dmp into the folder
-  # or, by hand:  wget https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/taxdump.tar.gz && tar -xzf taxdump.tar.gz nodes.dmp names.dmp && mv nodes.dmp names.dmp /data/kraken2/k2_standard_16gb/
-  ```
-  (a taxdump of about the same date as the index is best).
-* **Tell GENOMiseONT where it is:** the folder, not a file inside it:
-  ```bash
-  GENOMiseONT GENOMise -i reads.fastq -o asm --exclude-bacteria --kraken-db /data/kraken2/k2_standard_16gb
-  ```
-  or once in the config: `KRAKEN_DB=/data/kraken2/k2_standard_16gb`. `GENOMiseONT check GENOMise --exclude-bacteria --kraken-db /data/kraken2/k2_standard_16gb` verifies `hash.k2d` and `nodes.dmp`.
+### BLAST database and MEGAN (only for `GENOMise --contam-taxa`)
+* **BLAST+ and MEGAN6** are installed by `./install.sh` (see "Software needed"); or point to your own with `--blast-path`, `--megan-dir`.
+* **BLAST database:** the NCBI `nt` database (very large, > 300 GB) or any other BLAST nucleotide database that contains the taxa you want to remove. `./install.sh --with-nt /data/blast` downloads and unpacks nt (hours; rerun to resume) and writes `BLAST_DB=/data/blast/nt` into the config; or do it yourself (`update_blastdb.pl --decompress nt`) and give it with `--blast-db /data/blast/nt` or `BLAST_DB` in the config. The database needs its taxonomy files (`taxdb.btd`, `taxdb.bti`) for the TaxIDs.
+* **Taxonomy** for the names/TaxIDs you give: asked from NCBI over the internet, or offline from an unpacked `taxdump.tar.gz` (`--taxdump DIR`; <https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/taxdump.tar.gz>).
+* `GENOMiseONT check GENOMise --contam-taxa Bacteria` verifies the programs and the database.
 
 ### Other downloads
 * **BUSCO lineage datasets** are downloaded by BUSCO itself at first use (`--busco-lineage fungi_odb10`; `--busco-download-path DIR` chooses where they are kept, which also allows offline reuse).
@@ -135,11 +130,11 @@ GENOMiseONT installs programs, **not** databases (they are very large). You down
 * Linux x86_64, no root. **NVIDIA GPU + driver** for `basecalling`; the other modules need none.
 * perl with threads (normal on Debian/Ubuntu/RHEL); conda/mamba is used when present (`--install-miniforge` sets it up), without conda the tools are built directly and `make` + `g++` are needed (BUSCO needs conda)
 * Internet during install, for Dorado's first model download, BUSCO's lineage datasets and `--organelle-taxon`
-* A Kraken2 database for `--exclude-bacteria` (see "Databases").
+* For `--contam-taxa` only: a BLAST database such as nt (see "Databases"; `--with-nt DIR` downloads it).
 
 ## Install
 ```bash
-tar xzf GENOMiseONT-1.0.0.tar.gz && cd GENOMiseONT      # or: git clone https://github.com/ONT-sequence-analyses/GENOMiseONT.git
+tar xzf GENOMiseONT-1.0.1.tar.gz && cd GENOMiseONT      # or: git clone https://github.com/ONT-sequence-analyses/GENOMiseONT.git
 ./install.sh --install-miniforge --link-bin ~/.local/bin
 ```
 For **every** program in the table at the top, `install.sh` first uses the executable you name (`--<tool>-path`; nothing is downloaded for it); everything else is installed: one conda environment in `tools/env` (python, matplotlib and every conda tool you did not give a path for), BUSCO in its own environment `tools/env_busco`, Dorado and Porechop in `tools/`. The path that ends up being used for each program is written to `config/GENOMiseONT.conf` (`SAMTOOLS_BIN=…`), so nothing has to be added to `PATH`.
@@ -157,7 +152,7 @@ The conda step uses the fast libmamba solver (mamba/micromamba, conda ≥ 23.10,
 ./uninstall.sh               # asks, then removes tools/ (what install.sh created), the named conda envs, the --link-bin link and config/GENOMiseONT.conf
 ./uninstall.sh --keep-config --yes
 ```
-Kept: programs you pointed to with `--<tool>-path`, Kraken2 databases, BUSCO datasets, your result folders and the package folder itself (`rm -rf` it as the last step). `install.sh` records what it did in `tools/.GENOMiseONT_install`.
+Kept: programs you pointed to with `--<tool>-path`, a BLAST database from `--with-nt` (delete that folder yourself), BUSCO datasets, your result folders and the package folder itself (`rm -rf` it as the last step). `install.sh` records what it did in `tools/.GENOMiseONT_install`.
 
 ## Kits: multiplexed or not
 `--kit NAME` (or `KIT_NAME` in the config) is required for `basecalling` and `cleanreads`. GENOMiseONT knows the common kits: barcoded (`NBD`, `RBK`, `RAB`, `16S`, `PCB`, `MAB`, `PBK`, `PBC`, `LWB`, `RLB`, `RPB`, `BCS` in the name) and non-barcoded (`LSK`, `RAD`, `ULK`, `DCS`, `PCS`, `RNA`, `APK`, `LRK`, `CS9`). For any other kit it **asks whether it is barcoded**; in a non-interactive run pass `--multiplexed yes|no`. A kit name written after another option (`--kit SQK-NBD114-24 SQK-LSK114`) or without `--kit` gets a hint.
@@ -176,7 +171,7 @@ Kept: programs you pointed to with `--<tool>-path`, Kraken2 databases, BUSCO dat
 OUTDIR/
   01_basecalling/  duplex/<barcodeNN|NAME>.duplex.bam   counts/duplex_counts.tsv
   02_cleanreads/   fastq/*.clean.fastq   fasta/BCnn.fasta (all clean reads)   cleanreads_report.tsv/.html   sample_map.tsv   skipped_samples.txt
-  03_GENOMise/     <sample>/assembly.fasta ... kraken/ organelles/ qc/   GENOMise_summary.tsv
+  03_GENOMise/     <sample>/assembly.fasta ... contamination/ organelles/ qc/   GENOMise_summary.tsv
   logs/            run_info.tsv   software_versions.tsv   <module>.log
   read_statistics.tsv   GENOMiseONT_report.html   report_tables/   report_plots/
   (nested input:)  <unit path>/ with the same layout for every unit,   unit_map.tsv   combined_read_statistics.tsv   combined_report.html
@@ -189,5 +184,20 @@ Finished work is skipped on rerun (duplex BAMs, cleaned samples, finished assemb
 `basecalling` writes dorado's own messages for every barcode to `01_basecalling/logs/dorado_duplex_<barcode>.log` and reports the exit code (139 = segmentation fault, 137 = killed, often out of memory). A crash is retried once with `DORADO_DUPLEX_RETRY_EXTRA` (default `--batchsize 64`; set it empty for no retry). A barcode that still fails does not stop the others: they are finished, the failed barcode is named, its pod5 subset and the demux BAMs are kept, and the run ends with an error. Rerun the same command after fixing the cause: finished barcodes are skipped. `DORADO_DUPLEX_EXTRA` (e.g. `--device cuda:0`) adds options to `dorado duplex` only.
 
 ## Important notes
-* Removal of duplex-parent simplex reads needs the `dx` tag, which BAM carries. FASTQ input without `dx` in the headers cannot be filtered this way (a warning is printed).
 * Config search order: `-c FILE`, `$ONTANALYZER_CONFIG`, `./GENOMiseONT.conf`, `~/.config/GENOMiseONT/GENOMiseONT.conf`, `<bundle>/config/GENOMiseONT.conf`. Any setting: `--set KEY=VALUE`; `config/GENOMiseONT.conf.example` lists them all.
+
+## Tests
+```bash
+bash tests/run_tests.sh          # modules, workflow, resume, kits, dorado crashes, tool paths
+bash tests/test_genomise.sh    # GENOMise (organelles, NCBI references, QC, BUSCO)
+bash tests/test_help.sh          # --help pages: every part lists its options, and only those
+bash tests/test_contam.sh        # GENOMise contaminant read removal (--contam-fasta, --contam-taxa)
+bash tests/test_manual.sh        # every GENOMiseONT command in the tutorials of docs/GENOMiseONT_Manual.md is accepted (--dry-run)
+bash tests/test_package.sh       # only this package's modules and options exist; links to the other packages
+bash tests/test_installer.sh     # install.sh with a stand-in conda
+bash tests/test_uninstall.sh     # install.sh + uninstall.sh
+```
+
+## Changes
+**1.0.1** — GENOMise: removal of contaminant reads by `--contam-fasta` (minimap2 + seqkit; `--contam-min-mapq`, `--contam-min-identity`, `--contam-min-fraction`, `--keep-contam-reads`) or by `--contam-taxa` (BLAST of all reads + MEGAN assignment; `--taxdump`, `--blast-db`, `--blast-threads`); two new columns in `GENOMise_summary.tsv`; seqkit, BLAST+ and MEGAN are installed by `install.sh` (`--with-nt DIR` downloads the NT database; `--skip-tool blast --skip-megan` leaves BLAST+ and MEGAN out). `--help` / `-h` for the whole program and for every module and workflow (`GENOMiseONT basecalling --help`, `GENOMiseONT GENOMise --help`, `GENOMiseONT basecalling-cleanreads --help`, …): a page lists only the options of that part, plus the options every part understands; `GENOMiseONT --help-all` prints every page. **Kraken2 is removed completely** (`--exclude-bacteria`, `--exclude-archaea`, `--kraken-db`, the installer step, the config keys and the `kraken/` result folder; `GENOMise_summary.tsv` has no `reads_removed_bacteria_archaea` column any more). Same change as in ONTanalyzer 1.0.1.
+**1.0.0** — first public release.
