@@ -29,7 +29,7 @@ for n in check report workflows; do H $n --help | grep -q "^USAGE" && ok "GENOMi
 H help GENOMise | grep -q "^ASSEMBLY (Flye)" && ok "GENOMiseONT help GENOMise" || bad "help GENOMise"
 H GENOMise --help --dry-run | grep -q "^ASSEMBLY (Flye)" && ok "--help wins over other options" || bad "--help after other options"
 H workflow all --help | grep -q "workflow basecalling-cleanreads-GENOMise" && ok "GENOMiseONT workflow NAME --help" || bad "workflow NAME --help"
-H workflows | grep -q "basecalling-cleanreads-GENOMise" && ok "GENOMiseONT workflows still lists the workflows" || bad "workflows list"
+H workflows | grep "basecalling-cleanreads-GENOMise" >/dev/null && ok "GENOMiseONT workflows still lists the workflows" || bad "workflows list"
 
 echo "-- a page lists the options of its part (and only of its part)"
 has   "basecalling: --model"              "--model NAME" basecalling --help

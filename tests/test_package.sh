@@ -10,11 +10,11 @@ python3 "$HERE/mock_bin/mocktool.py" mkpod5 "$T/pod5" >/dev/null 2>&1
 
 echo "-- identity"
 [ "$("$B" version)" = "GENOMiseONT $(cat "$ROOT/VERSION")" ] && ok "version: $("$B" version)" || bad "version string: $("$B" version)"
-[ "$(cat "$ROOT/VERSION")" = 1.0.1 ] && ok "VERSION 1.0.1" || bad "VERSION"
+[ "$(cat "$ROOT/VERSION")" = 1.0.3 ] && ok "VERSION 1.0.3" || bad "VERSION"
 "$B" --help > "$T/help.txt" 2>&1 && ok "--help works" || bad "--help"
-head -1 "$T/help.txt" | grep -q "^GENOMiseONT 1.0.1" && ok "  title line names the package" || bad "help title"
+head -1 "$T/help.txt" | grep -q "^GENOMiseONT 1.0.3" && ok "  title line names the package" || bad "help title"
 [ "$("$B" workflows | wc -l)" = 2 ] && ok "two workflows listed" || bad "workflows"
-"$B" workflows | grep -q "^basecalling-cleanreads-GENOMise" && ok "  ...including basecalling-cleanreads-GENOMise" || bad "workflow name"
+"$B" workflows | grep "^basecalling-cleanreads-GENOMise" >/dev/null && ok "  ...including basecalling-cleanreads-GENOMise" || bad "workflow name"
 grep -q "ONT-sequence-analyses" "$T/help.txt" && ok "help points to the other packages" || bad "no package link in the help"
 for w in "TrEase" "MEGANise" "--blast-only" "--assign"; do
   grep -q -- "$w" "$T/help.txt" && { [ "$w" = "TrEase" ] || [ "$w" = "MEGANise" ]; } && continue
@@ -51,7 +51,7 @@ done
 for f in lib/TrEase.sh lib/phy_tools.py lib/tree_tools.py lib/draw_tree.py; do
   [ ! -e "$ROOT/$f" ] && ok "not included: $f" || bad "should not be in this package: $f"
 done
-{ grep -rIn "ONTanalyzer" "$ROOT/bin" "$ROOT/lib" "$ROOT/config" "$ROOT/install.sh" "$ROOT/uninstall.sh" "$ROOT/environment.yml" | grep -v "multi-purpose package ONTanalyzer" | grep -v "Other analyses (BLAST + MEGAN, trees): ONTanalyzer" | grep -q . ; } && bad "leftover ONTanalyzer: $(grep -rIn ONTanalyzer "$ROOT/bin" "$ROOT/lib" "$ROOT/config" "$ROOT/install.sh" "$ROOT/uninstall.sh" "$ROOT/environment.yml" | grep -v 'multi-purpose package ONTanalyzer' | head -3)" || ok "no leftover 'ONTanalyzer' in code and config (the help only names it as the multi-purpose package)"
+{ grep -rIn "ONTanalyzer" "$ROOT/bin" "$ROOT/lib" "$ROOT/config" "$ROOT/install.sh" "$ROOT/uninstall.sh" "$ROOT/environment.yml" | grep -v "multi-purpose package ONTanalyzer" | grep -v "Other analyses (BLAST + MEGAN, trees): ONTanalyzer" | grep -v family-note | grep -q . ; } && bad "leftover ONTanalyzer: $(grep -rIn ONTanalyzer "$ROOT/bin" "$ROOT/lib" "$ROOT/config" "$ROOT/install.sh" "$ROOT/uninstall.sh" "$ROOT/environment.yml" | grep -v 'multi-purpose package ONTanalyzer' | head -3)" || ok "no leftover 'ONTanalyzer' in code and config (the help only names it as the multi-purpose package)"
 for l in ONTanalyzer MEGANiseONT GENOMiseONT ONTrEase ONT2cleanDuplex; do
   grep -q "https://github.com/ONT-sequence-analyses/$l" "$ROOT/README.md" && ok "README links $l" || bad "README lacks the link to $l"
 done

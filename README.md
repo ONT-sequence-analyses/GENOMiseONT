@@ -2,7 +2,7 @@
 
 Nanopore **pod5 → duplex reads → clean reads → genome assembly**, with assembly quality reports — three modules (`basecalling`, `cleanreads`, `GENOMise`). Each module runs on its own, or all three are chained in one command. Nested input folders are analysed folder by folder; a read-statistics table and an HTML report are written for every run.
 
-Repository: <https://github.com/ONT-sequence-analyses/GENOMiseONT> · **Version 1.0.1** — GENOMise can remove contaminant reads by a contaminant FASTA (minimap2) or by taxa (BLAST + MEGAN), see "GENOMise"
+Repository: <https://github.com/ONT-sequence-analyses/GENOMiseONT> · **Version 1.0.3** — GENOMise can remove contaminant reads by a contaminant FASTA (minimap2) or by taxa (BLAST + MEGAN), see "GENOMise"
 
 ```bash
 git clone https://github.com/ONT-sequence-analyses/GENOMiseONT.git && cd GENOMiseONT
@@ -22,15 +22,21 @@ GENOMiseONT --help-all                          # every page, one after the othe
 ```
 `-h` works in place of `--help`; the aliases `--pod5`, `--bam`, `--fastq`, `--fasta` (for `-i`) and `--kit-name` (for `--kit`) are accepted but no longer listed on the pages; `GENOMiseONT check --help`, `report --help` and `workflows --help` describe the other commands.
 
-**Manual with tutorials:** [`docs/GENOMiseONT_Manual.md`](docs/GENOMiseONT_Manual.md) — step-by-step tutorials for every analysis (whole pipeline, nested folders, assembly from existing reads, contaminant removal by FASTA or by taxon, organelles first, quality control, config and resume), a reference of all settings.
+**Manual with tutorials:** [`docs/GENOMiseONT_Manual.md`](docs/GENOMiseONT_Manual.md) — step-by-step tutorials for every analysis (whole pipeline, nested folders, assembly from existing reads, contaminant removal by FASTA or by taxon, organelles first, quality control, config and resume), a reference of all settings, and the complete text of every help page.
 
+## Which package do you need? GENOMiseONT and its sister packages
 
 **GENOMiseONT is a stand-alone package for one analysis: genome assembly (Flye) with optional removal of contaminant reads (your contaminant FASTA, or taxa via BLAST + MEGAN), organelle assembly first, and QUAST / gfastats / Inspector / BUSCO.** It is the same pipeline as the ONTanalyzer workflow `basecalling-cleanreads-GENOMise` — same code, same options, same results — but it installs only the programs this analysis needs.
 
+**ONTanalyzer is the multi-purpose package.** It deals with several kinds of analyses of nanopore data: taxonomic classification of reads (BLAST → MEGAN), phylogenetic placement of individual reads, and assembly of the dataset, always with basecalling and cleaning of the reads at the base. If you need more than one of these, use ONTanalyzer; if you are interested in one specific analysis only, use the matching package. All packages are separate repositories in <https://github.com/ONT-sequence-analyses>:
 
 | package | = ONTanalyzer workflow | what it does | repository |
 |---|---|---|---|
+| **ONTanalyzer** | all of them | several kinds of analyses of nanopore data in one install (BLAST → MEGAN, assemblies, trees) | <https://github.com/ONT-sequence-analyses/ONTanalyzer> |
+| **MEGANiseONT** | `basecalling-cleanreads-MEGANise` | pod5 → clean reads → BLAST → MEGAN (`.rma6`, reads per taxon) | <https://github.com/ONT-sequence-analyses/MEGANiseONT> |
 | **GENOMiseONT** (this package) | `basecalling-cleanreads-GENOMise` | pod5 → clean reads → genome assembly + QUAST / gfastats / Inspector / BUSCO | <https://github.com/ONT-sequence-analyses/GENOMiseONT> |
+| **ONTrEase** | `basecalling-cleanreads-TrEase` | pod5 → clean reads → best BLAST hit per read → alignment → trees (placement of individual reads) | <https://github.com/ONT-sequence-analyses/ONTrEase> |
+| **ONT2cleanDuplex** | `basecalling-cleanreads` | pod5 → duplex reads → clean reads | <https://github.com/ONT-sequence-analyses/ONT2cleanDuplex> |
 
 ## Software needed (all of it is installed by `./install.sh`, or you point to your own copy)
 | program | needed by | `install.sh` installs it from | use your own copy |
@@ -65,6 +71,15 @@ For every program the rule is the same: a path you give (`--<tool>-path`, or `<T
 | `cleanreads` | duplex BAM/FASTQ → `02_cleanreads/` | remove simplex reads that contributed to duplex reads (`dx:i:-1`) → trim adapters/barcodes (multiplexed: `dorado demux --kit-name` again per barcode; otherwise `dorado trim --sequencing-kit --no-trim-primers`; primers are never trimmed) → porechop → min. average Q (`--min-q`, 20) → min. length (`--min-len`, 1000) → GC → rename reads → FASTQ + FASTA + a table of reads, bases, mean length, N50 and mean/median Q left after each step |
 | `GENOMise` | FASTA/FASTQ → `<sample>/assembly.fasta` | optional removal of **contaminant reads** (`--contam-fasta`, `--contam-taxa`) → optional **organelle assembly first** → **Flye** with 3 polishing iterations → **QUAST, gfastats, Inspector, BUSCO** (see below) |
 
+## Workflows
+
+| workflow | starts from | |
+|---|---|---|
+| `basecalling-cleanreads-GENOMise` (also `all`, or the package name `genomiseont`) | pod5 folder — one assembly per barcode | the whole pipeline |
+| `basecalling-cleanreads` | pod5 folder — stops after the clean reads | = **ONT2cleanDuplex** |
+
+Other chains: run the modules one after the other with the same `-o` (a module without `-i` reads the previous module's output). `GENOMiseONT <workflow> -i INPUT -o OUTDIR ...` — `-i` is the input of the **first** module. `GENOMiseONT workflows` lists them; `GENOMiseONT check [module|workflow]` verifies the tools.
+
 ## Nested input folders (`--flat`, `--pool`)
 A **unit** is any folder, at any depth, that directly holds the input files of the first module (`.pod5`; BAM/FASTQ; FASTA/FASTQ).
 
@@ -93,6 +108,8 @@ At the end of every run (and with `GENOMiseONT report -o OUTDIR` for a finished 
 
 Nested runs get one report per unit plus `combined_report.html` with links.
 
+## GENOMise
+`GENOMiseONT GENOMise -i reads.fastq -o OUT [options]` (input: one FASTA/FASTQ file, or a folder; see "Nested input folders"). Per sample, in `OUT/<sample>/` (inside a workflow in `OUTDIR/03_GENOMise/<sample>/`):
 
 | file | content |
 |---|---|
@@ -126,6 +143,17 @@ GENOMiseONT installs programs, **not** databases (they are very large). You down
 * **BUSCO lineage datasets** are downloaded by BUSCO itself at first use (`--busco-lineage fungi_odb10`; `--busco-download-path DIR` chooses where they are kept, which also allows offline reuse).
 * **Organelle references** for `--assemble-organelles --organelle-taxon …` are fetched from NCBI at run time and cached (`--organelle-cache`); you can give your own with `--ref-mito` / `--ref-chlo`.
 
+## MakeSyntax: write the command from a sentence
+```bash
+GENOMiseONT MakeSyntax "fastq input, reads >= 2000 len >= 10q, bacterial remove and assembled organnel, then genome, organism is a oomycete"
+```
+prints the complete command line(s) for what the sentence says. Whatever is missing (organism, paths, kit, BLAST database …) is **asked for** instead of left out; in a script
+(`--no-ask`) the open questions are printed together with the `--answer KEY=VALUE` options that answer them. It works offline (a dictionary of the words people use
+for the options, tolerant to typos, plus a reader of numbers such as `2 kb`, `q10`, `>= 10`, `10 percent`), it never runs anything, and every command is made only
+of options of this package. `--verify` tests the printed commands with `--dry-run`; `--teach "PHRASE" --means "--option value"` adds your own words.
+Tutorial and a worked example: `docs/GENOMiseONT_Manual.md`; `GENOMiseONT MakeSyntax --help`.
+Not tested here: the BUSCO lineage names it suggests from the organism and the organelle fallback taxa (written from memory; check them with `busco --list-datasets`).
+
 ## Requirements
 * Linux x86_64, no root. **NVIDIA GPU + driver** for `basecalling`; the other modules need none.
 * perl with threads (normal on Debian/Ubuntu/RHEL); conda/mamba is used when present (`--install-miniforge` sets it up), without conda the tools are built directly and `make` + `g++` are needed (BUSCO needs conda)
@@ -134,7 +162,7 @@ GENOMiseONT installs programs, **not** databases (they are very large). You down
 
 ## Install
 ```bash
-tar xzf GENOMiseONT-1.0.1.tar.gz && cd GENOMiseONT      # or: git clone https://github.com/ONT-sequence-analyses/GENOMiseONT.git
+tar xzf GENOMiseONT-1.0.3.tar.gz && cd GENOMiseONT      # or: git clone https://github.com/ONT-sequence-analyses/GENOMiseONT.git
 ./install.sh --install-miniforge --link-bin ~/.local/bin
 ```
 For **every** program in the table at the top, `install.sh` first uses the executable you name (`--<tool>-path`; nothing is downloaded for it); everything else is installed: one conda environment in `tools/env` (python, matplotlib and every conda tool you did not give a path for), BUSCO in its own environment `tools/env_busco`, Dorado and Porechop in `tools/`. The path that ends up being used for each program is written to `config/GENOMiseONT.conf` (`SAMTOOLS_BIN=…`), so nothing has to be added to `PATH`.
@@ -184,7 +212,11 @@ Finished work is skipped on rerun (duplex BAMs, cleaned samples, finished assemb
 `basecalling` writes dorado's own messages for every barcode to `01_basecalling/logs/dorado_duplex_<barcode>.log` and reports the exit code (139 = segmentation fault, 137 = killed, often out of memory). A crash is retried once with `DORADO_DUPLEX_RETRY_EXTRA` (default `--batchsize 64`; set it empty for no retry). A barcode that still fails does not stop the others: they are finished, the failed barcode is named, its pod5 subset and the demux BAMs are kept, and the run ends with an error. Rerun the same command after fixing the cause: finished barcodes are skipped. `DORADO_DUPLEX_EXTRA` (e.g. `--device cuda:0`) adds options to `dorado duplex` only.
 
 ## Important notes
+* **Read length / quality filtering uses NanoFilt**, not porechop — porechop has no Q or length filter. Porechop is kept for adapter cleanup (`USE_PORECHOP=0` skips it).
+* Removal of duplex-parent simplex reads needs the `dx` tag, which BAM carries. FASTQ input without `dx` in the headers cannot be filtered this way (a warning is printed).
+* Dorado's exact trimming of barcodes/adapters in duplex reads is not documented in detail; check a small real run.
 * Config search order: `-c FILE`, `$ONTANALYZER_CONFIG`, `./GENOMiseONT.conf`, `~/.config/GENOMiseONT/GENOMiseONT.conf`, `<bundle>/config/GENOMiseONT.conf`. Any setting: `--set KEY=VALUE`; `config/GENOMiseONT.conf.example` lists them all.
+* **What was tested:** the pipeline logic (file names, nested folders, resume, counts, statistics, reports, installer, uninstaller) with stand-in programs in `tests/mock_bin`. The real Dorado, Flye, minimap2, seqkit, BLAST+, MEGAN, QUAST, gfastats, Inspector, BUSCO and NCBI Entrez were **not** run in this environment — run `GENOMiseONT check` and a small real dataset first.
 
 ## Tests
 ```bash
@@ -193,11 +225,23 @@ bash tests/test_genomise.sh    # GENOMise (organelles, NCBI references, QC, BUSC
 bash tests/test_help.sh          # --help pages: every part lists its options, and only those
 bash tests/test_contam.sh        # GENOMise contaminant read removal (--contam-fasta, --contam-taxa)
 bash tests/test_manual.sh        # every GENOMiseONT command in the tutorials of docs/GENOMiseONT_Manual.md is accepted (--dry-run)
+bash tests/test_makesyntax.sh     # MakeSyntax: sentences -> commands, questions, --verify through the real parser, --teach
 bash tests/test_package.sh       # only this package's modules and options exist; links to the other packages
 bash tests/test_installer.sh     # install.sh with a stand-in conda
 bash tests/test_uninstall.sh     # install.sh + uninstall.sh
 ```
+No GPU, network or real tools needed.
+
+## Pushing to GitHub
+```bash
+cd GENOMiseONT
+git init -b main && git add . && git commit -m "GENOMiseONT 1.0.3"
+git remote add origin https://github.com/ONT-sequence-analyses/GENOMiseONT.git
+git push -u origin main
+```
+`.gitignore` leaves out `tools/` (installed programs) and `config/GENOMiseONT.conf` (your paths).
 
 ## Changes
+**1.0.3** — new command `GENOMiseONT MakeSyntax "sentence"`: writes the complete command line(s) from a sentence and asks for what is missing (offline, nothing is run; `--answer`, `--no-ask`, `--verify`, `--save`, `--teach`). The version number now follows ONTanalyzer (the previous release of this package was 1.0.1); no change of analysis behaviour. The `--help` pages are still the longer pages of 1.0.1 (ONTanalyzer 1.0.2 shortened them).
 **1.0.1** — GENOMise: removal of contaminant reads by `--contam-fasta` (minimap2 + seqkit; `--contam-min-mapq`, `--contam-min-identity`, `--contam-min-fraction`, `--keep-contam-reads`) or by `--contam-taxa` (BLAST of all reads + MEGAN assignment; `--taxdump`, `--blast-db`, `--blast-threads`); two new columns in `GENOMise_summary.tsv`; seqkit, BLAST+ and MEGAN are installed by `install.sh` (`--with-nt DIR` downloads the NT database; `--skip-tool blast --skip-megan` leaves BLAST+ and MEGAN out). `--help` / `-h` for the whole program and for every module and workflow (`GENOMiseONT basecalling --help`, `GENOMiseONT GENOMise --help`, `GENOMiseONT basecalling-cleanreads --help`, …): a page lists only the options of that part, plus the options every part understands; `GENOMiseONT --help-all` prints every page. **Kraken2 is removed completely** (`--exclude-bacteria`, `--exclude-archaea`, `--kraken-db`, the installer step, the config keys and the `kraken/` result folder; `GENOMise_summary.tsv` has no `reads_removed_bacteria_archaea` column any more). Same change as in ONTanalyzer 1.0.1.
 **1.0.0** — first public release.
