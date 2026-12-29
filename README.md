@@ -212,11 +212,8 @@ Finished work is skipped on rerun (duplex BAMs, cleaned samples, finished assemb
 `basecalling` writes dorado's own messages for every barcode to `01_basecalling/logs/dorado_duplex_<barcode>.log` and reports the exit code (139 = segmentation fault, 137 = killed, often out of memory). A crash is retried once with `DORADO_DUPLEX_RETRY_EXTRA` (default `--batchsize 64`; set it empty for no retry). A barcode that still fails does not stop the others: they are finished, the failed barcode is named, its pod5 subset and the demux BAMs are kept, and the run ends with an error. Rerun the same command after fixing the cause: finished barcodes are skipped. `DORADO_DUPLEX_EXTRA` (e.g. `--device cuda:0`) adds options to `dorado duplex` only.
 
 ## Important notes
-* **Read length / quality filtering uses NanoFilt**, not porechop — porechop has no Q or length filter. Porechop is kept for adapter cleanup (`USE_PORECHOP=0` skips it).
 * Removal of duplex-parent simplex reads needs the `dx` tag, which BAM carries. FASTQ input without `dx` in the headers cannot be filtered this way (a warning is printed).
-* Dorado's exact trimming of barcodes/adapters in duplex reads is not documented in detail; check a small real run.
 * Config search order: `-c FILE`, `$ONTANALYZER_CONFIG`, `./GENOMiseONT.conf`, `~/.config/GENOMiseONT/GENOMiseONT.conf`, `<bundle>/config/GENOMiseONT.conf`. Any setting: `--set KEY=VALUE`; `config/GENOMiseONT.conf.example` lists them all.
-* **What was tested:** the pipeline logic (file names, nested folders, resume, counts, statistics, reports, installer, uninstaller) with stand-in programs in `tests/mock_bin`. The real Dorado, Flye, minimap2, seqkit, BLAST+, MEGAN, QUAST, gfastats, Inspector, BUSCO and NCBI Entrez were **not** run in this environment — run `GENOMiseONT check` and a small real dataset first.
 
 ## Tests
 ```bash
@@ -231,15 +228,6 @@ bash tests/test_installer.sh     # install.sh with a stand-in conda
 bash tests/test_uninstall.sh     # install.sh + uninstall.sh
 ```
 No GPU, network or real tools needed.
-
-## Pushing to GitHub
-```bash
-cd GENOMiseONT
-git init -b main && git add . && git commit -m "GENOMiseONT 1.0.3"
-git remote add origin https://github.com/ONT-sequence-analyses/GENOMiseONT.git
-git push -u origin main
-```
-`.gitignore` leaves out `tools/` (installed programs) and `config/GENOMiseONT.conf` (your paths).
 
 ## Changes
 **1.0.3** — new command `GENOMiseONT MakeSyntax "sentence"`: writes the complete command line(s) from a sentence and asks for what is missing (offline, nothing is run; `--answer`, `--no-ask`, `--verify`, `--save`, `--teach`). The version number now follows ONTanalyzer (the previous release of this package was 1.0.1); no change of analysis behaviour. The `--help` pages are still the longer pages of 1.0.1 (ONTanalyzer 1.0.2 shortened them).
